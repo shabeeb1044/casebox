@@ -106,7 +106,7 @@ export default function Contact() {
             </Link>{" "}
             and{" "}
             <Link to="/returns" className="text-brand-light hover:text-brand-accent transition-colors">
-              return policies
+              refund & replacement policy
             </Link>
             .
           </p>
@@ -131,8 +131,8 @@ export default function Contact() {
               )}
 
               <form onSubmit={submit} className="space-y-5 relative">
-                <div className={HONEYPOT_CLASS}>
-                  <label htmlFor="contact-honeypot">Website</label>
+                <div className={HONEYPOT_CLASS} aria-hidden="true">
+                  <label htmlFor="contact-honeypot">Leave blank</label>
                   <input
                     id="contact-honeypot"
                     {...honeypotFieldProps(honeypot, (e) => setHoneypot(e.target.value))}

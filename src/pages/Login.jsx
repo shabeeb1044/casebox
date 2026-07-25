@@ -63,8 +63,8 @@ export default function Login() {
   return (
     <div data-testid="login-page" className="min-h-[calc(100vh-4rem)] grid place-items-center px-6 py-12">
       <form onSubmit={submit} className="glass rounded-2xl p-10 w-full max-w-md relative">
-        <div className={HONEYPOT_CLASS}>
-          <label htmlFor="login-honeypot">Website</label>
+        <div className={HONEYPOT_CLASS} aria-hidden="true">
+          <label htmlFor="login-honeypot">Leave blank</label>
           <input id="login-honeypot" {...honeypotFieldProps(honeypot, (e) => setHoneypot(e.target.value))} />
         </div>
         <div className="mb-2">

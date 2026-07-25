@@ -63,6 +63,12 @@ export const BRAND_AESTHETIC = {
 
 export const CONTACT = {
   email: "hello@casebox.studio",
+  whatsapp: {
+    number: "+918137953532",
+    /** Digits only for wa.me links */
+    digits: "918137953532",
+    enquiryText: "Hi CASEBOX! I'd like to enquire about a custom case.",
+  },
   instagram: {
     handle: "@casebox._",
     url: "https://instagram.com/casebox._",
@@ -78,6 +84,7 @@ export const CONTACT_SUBJECTS = [
   "Design & mockup request",
   "Order support",
   "Shipping question",
+  "Replace issue",
   "General inquiry",
 ];
 

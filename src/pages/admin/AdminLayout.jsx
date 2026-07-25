@@ -16,6 +16,7 @@ const LINKS = [
 
 const CATALOG_LINKS = [
   { to: "/admin/catalog", label: "Brands & Products", end: true },
+  { to: "/admin/case-types", label: "Case Types", icon: Layers },
   { to: "/admin/catalog/templates", label: "Case Overlays", icon: Layers },
   { to: "/admin/template-products", label: "Phone Cases", icon: Palette },
 ];

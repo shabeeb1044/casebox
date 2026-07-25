@@ -3,7 +3,6 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { api, resolveMediaUrl } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { INDIAN_STATES } from "../constants/indianStates";
 import { INDIAN_PHONE_LEN, PHONE_HINT, sanitizePhoneInput } from "../lib/phone";
 import {
   collectErrors,
@@ -13,12 +12,16 @@ import {
   validateRequired,
 } from "../lib/formValidation";
 import { fieldInputClass, FieldError } from "../components/FormField";
-import { User, MapPin, Package, Save, ArrowRight, Search } from "lucide-react";
+import IndianAddressFields from "../components/IndianAddressFields";
+import { User, Package, Save, ArrowRight, Search } from "lucide-react";
 
 export default function Profile() {
   const { user, updateProfile } = useAuth();
   const [form, setForm] = useState({
-    name: "", phone: "", address: "", state: "", pincode: "",
+    name: "", phone: "",
+    house_no_flat: "", building_name: "", street: "", landmark: "",
+    country: "", state: "", district: "", city_area: "", post_office: "",
+    pincode: "",
   });
   const [orders, setOrders] = useState([]);
   const [loadingOrders, setLoadingOrders] = useState(true);
@@ -30,8 +33,15 @@ export default function Profile() {
     setForm({
       name: user.name || "",
       phone: user.phone || "",
-      address: user.address || "",
+      house_no_flat: user.house_no_flat || user.address || "",
+      building_name: user.building_name || "",
+      street: user.street || "",
+      landmark: user.landmark || "",
+      country: user.country || "",
       state: user.state || "",
+      district: user.district || "",
+      city_area: user.city_area || "",
+      post_office: user.post_office || "",
       pincode: user.pincode || "",
     });
   }, [user]);
@@ -44,12 +54,14 @@ export default function Profile() {
       .finally(() => setLoadingOrders(false));
   }, []);
 
-  const set = (k, v) => {
-    setForm({ ...form, [k]: v });
-    if (fieldErrors[k]) {
+  const set = (keyOrPatch, value) => {
+    const patch = typeof keyOrPatch === "string" ? { [keyOrPatch]: value } : keyOrPatch;
+    setForm((prev) => ({ ...prev, ...patch }));
+    const changedKeys = Object.keys(patch);
+    if (changedKeys.some((key) => fieldErrors[key])) {
       setFieldErrors((prev) => {
         const next = { ...prev };
-        delete next[k];
+        changedKeys.forEach((key) => delete next[key]);
         return next;
       });
     }
@@ -60,8 +72,13 @@ export default function Profile() {
     const errors = collectErrors({
       name: validateRequired(form.name, "Full name"),
       phone: validatePhone(form.phone),
-      address: validateRequired(form.address, "Delivery address"),
+      house_no_flat: validateRequired(form.house_no_flat, "House no. / Flat"),
+      street: validateRequired(form.street, "Street / Road"),
+      country: validateRequired(form.country, "Country"),
       state: validateRequired(form.state, "State"),
+      district: validateRequired(form.district, "District"),
+      city_area: validateRequired(form.city_area, "City / Area"),
+      post_office: validateRequired(form.post_office, "Post office"),
       pincode: validatePincode(form.pincode),
     });
     setFieldErrors(errors);
@@ -97,10 +114,6 @@ export default function Profile() {
           </section>
 
           <form onSubmit={saveProfile} className="glass rounded-2xl p-8 space-y-5">
-            <div className="flex items-center gap-2 mb-2">
-              <MapPin className="w-4 h-4 text-brand" />
-              <h2 className="font-display text-xl">Shipping address</h2>
-            </div>
             <p className="text-white/50 text-sm mb-4">
               Saved here and auto-filled at checkout on your next order.
             </p>
@@ -108,29 +121,12 @@ export default function Profile() {
               value={form.name} onChange={(v) => set("name", v)} error={fieldErrors.name} />
             <PhoneField label="Phone number" testid="profile-phone"
               value={form.phone} onChange={(v) => set("phone", v)} error={fieldErrors.phone} />
-            <Field label="Delivery address" testid="profile-address" textarea
-              value={form.address} onChange={(v) => set("address", v)} error={fieldErrors.address} />
-            <div className="grid sm:grid-cols-2 gap-5">
-              <div>
-                <label className="label-eyebrow block mb-2">State</label>
-                <select
-                  data-testid="profile-state"
-                  value={form.state}
-                  onChange={(e) => set("state", e.target.value)}
-                  className={fieldInputClass(fieldErrors.state)}
-                >
-                  <option value="">Select state</option>
-                  {INDIAN_STATES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
-                <FieldError error={fieldErrors.state} />
-              </div>
-              <Field label="Pincode" testid="profile-pincode"
-                value={form.pincode}
-                onChange={(v) => set("pincode", v.replace(/\D/g, "").slice(0, 6))}
-                error={fieldErrors.pincode} />
-            </div>
+            <IndianAddressFields
+              prefix="profile"
+              value={form}
+              onChange={set}
+              errors={fieldErrors}
+            />
             <button
               type="submit"
               data-testid="profile-save"

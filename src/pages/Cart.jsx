@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Trash2, Plus, Minus, ShoppingBag, ArrowRight } from "lucide-react";
 import { useCart } from "../lib/cart";
@@ -15,6 +15,15 @@ export default function Cart() {
     cartItems.reduce((acc, item) => ({ ...acc, [item.cart_id]: true }), {})
   );
 
+  useEffect(() => {
+    setSelectedItems((prev) =>
+      cartItems.reduce(
+        (acc, item) => ({ ...acc, [item.cart_id]: prev[item.cart_id] ?? true }),
+        {}
+      )
+    );
+  }, [cartItems]);
+
   const toggleSelect = (cartId) => {
     setSelectedItems((prev) => ({ ...prev, [cartId]: !prev[cartId] }));
   };
@@ -30,7 +39,8 @@ export default function Cart() {
     navigate("/checkout");
   };
 
-  const selectedCount = cartItems.filter((i) => selectedItems[i.cart_id]).length;
+  const selectedLineCount = cartItems.filter((i) => selectedItems[i.cart_id]).length;
+  const totalItemCount = cartItems.length;
   const subtotal = cartItems
     .filter((i) => selectedItems[i.cart_id])
     .reduce((acc, i) => acc + i.product.price * i.quantity, 0);
@@ -64,7 +74,7 @@ export default function Cart() {
             <label className="flex items-center gap-3 cursor-pointer">
               <input
                 type="checkbox"
-                checked={selectedCount === cartItems.length && cartItems.length > 0}
+                checked={selectedLineCount === cartItems.length && cartItems.length > 0}
                 onChange={(e) => {
                   const val = e.target.checked;
                   setSelectedItems(
@@ -75,7 +85,7 @@ export default function Cart() {
               />
               <span className="text-sm text-white/60">Select All</span>
             </label>
-            <span className="text-sm text-white/60">{cartItems.length} items</span>
+            <span className="text-sm text-white/60">{totalItemCount} items</span>
           </div>
 
           {cartItems.map((item) => (
@@ -152,7 +162,7 @@ export default function Cart() {
 
             <div className="space-y-4 text-sm mb-6">
               <div className="flex justify-between text-white/60">
-                <span>Selected Items ({selectedCount})</span>
+                <span>Selected Items ({selectedLineCount})</span>
                 <span>{formatPrice(subtotal)}</span>
               </div>
               <div className="flex justify-between text-white/60">
@@ -167,7 +177,7 @@ export default function Cart() {
 
             <button
               onClick={handleCheckout}
-              disabled={selectedCount === 0}
+              disabled={selectedLineCount === 0}
               className="btn-primary w-full flex justify-center items-center gap-2 text-sm py-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Proceed to Checkout

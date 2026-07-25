@@ -52,7 +52,7 @@ export default function TemplateDetail() {
       const [brandsRes, modelsRes, productsRes] = await Promise.all([
         api.get("/brands"),
         api.get("/models", { params: { brand_id: brandId } }),
-        api.get("/products"),
+        api.get("/products", { params: { brand_id: brandId, model_id: modelId } }),
       ]);
       const brand = brandsRes.data.find((b) => b.id === brandId);
       const model = modelsRes.data.find((m) => m.id === modelId);
@@ -86,7 +86,7 @@ export default function TemplateDetail() {
       const [brandsRes, modelsRes, productsRes] = await Promise.all([
         api.get("/brands"),
         api.get("/models", { params: { brand_id: brandId } }),
-        api.get("/products"),
+        api.get("/products", { params: { brand_id: brandId, model_id: modelId } }),
       ]);
       const brand = brandsRes.data.find((b) => b.id === brandId);
       const model = modelsRes.data.find((m) => m.id === modelId);

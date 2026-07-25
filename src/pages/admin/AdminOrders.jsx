@@ -179,7 +179,19 @@ export default function AdminOrders() {
                     </Section>
 
                     <Section title="Shipping">
-                      <Info l="Address" v={selected.address} />
+                      <Info l="Complete address" v={selected.formatted_address || selected.address} />
+                      {selected.house_no_flat && (
+                        <>
+                          <Info l="House / Flat" v={selected.house_no_flat} />
+                          <Info l="Building" v={selected.building_name || "—"} />
+                          <Info l="Street" v={selected.street || "—"} />
+                          <Info l="Landmark" v={selected.landmark || "—"} />
+                          <Info l="Post office" v={selected.post_office || "—"} />
+                          <Info l="City / Area" v={selected.city_area || "—"} />
+                          <Info l="District" v={selected.district || "—"} />
+                          <Info l="Country" v={selected.country || "India"} />
+                        </>
+                      )}
                       <Info l="State" v={selected.state} />
                       <Info l="Pincode" v={selected.pincode} />
                       <Info l="Notes" v={selected.notes || "—"} />

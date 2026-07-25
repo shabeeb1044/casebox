@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { api, resolveMediaUrl } from "../../lib/api";
 import {
   TEMPLATE_CATEGORIES,
-  TEMPLATE_CASE_TYPES,
   TEMPLATE_COLLECTIONS,
   TEMPLATE_PHONE_BRANDS,
   TEMPLATE_PRODUCT_TYPES,
@@ -13,7 +12,6 @@ import {
   normalizeProductType,
   TEMPLATE_THUMB_SPEC,
   TEMPLATE_TAG_SUGGESTIONS,
-  LOGO_COLOR_OPTIONS,
 } from "../../constants/templateProducts";
 import {
   Plus, Trash2, Pencil, Copy, Star, Eye, EyeOff, Globe, Search, X, Check, RotateCcw,
@@ -33,7 +31,7 @@ const EMPTY = {
   phone_models: [],
   category: "Minimal",
   collection: "Essentials",
-  case_type: "silicone",
+  case_type: "",
   material: "",
   price: "",
   sale_price: "",
@@ -77,10 +75,18 @@ export default function AdminTemplateProducts() {
   const [saving, setSaving] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
   const [previewItem, setPreviewItem] = useState(null);
+  const [caseTypes, setCaseTypes] = useState([]);
   const thumbRef = useRef(null);
   const galleryRef = useRef(null);
 
   const isTrashView = viewMode === "trash";
+
+  useEffect(() => {
+    api
+      .get("/case-types")
+      .then((r) => setCaseTypes(Array.isArray(r.data) ? r.data : []))
+      .catch(() => setCaseTypes([]));
+  }, []);
 
   const load = useCallback((p = 1) => {
     setLoading(true);
@@ -94,12 +100,10 @@ export default function AdminTemplateProducts() {
       .finally(() => setLoading(false));
   }, [statusFilter, search, typeFilter, viewMode]);
 
-  useEffect(() => { load(); }, [statusFilter, typeFilter, viewMode, load]);
-
   useEffect(() => {
     const t = setTimeout(() => load(1), search ? 300 : 0);
     return () => clearTimeout(t);
-  }, [search, load]);
+  }, [load, search]);
 
   const set = (k, v) => setForm({ ...form, [k]: v });
 
@@ -111,7 +115,7 @@ export default function AdminTemplateProducts() {
 
   const openCreate = () => {
     setEditing(null);
-    setForm(EMPTY);
+    setForm({ ...EMPTY, case_type: caseTypes[0]?.slug || "" });
     setThumbnail(null);
     setGallery([]);
     setPreview(null);
@@ -132,7 +136,7 @@ export default function AdminTemplateProducts() {
       phone_models: [...(item.phone_models || [])],
       category: item.category || "Minimal",
       collection: item.collection || "Essentials",
-      case_type: item.case_type || "silicone",
+      case_type: item.case_type || caseTypes[0]?.slug || "",
       material: item.material || "",
       price: String(item.price),
       sale_price: item.sale_price != null ? String(item.sale_price) : "",
@@ -745,8 +749,7 @@ export default function AdminTemplateProducts() {
                   const { other } = partitionTags(form.tags);
                   set("tags", mergeColorAndOtherTags(colors, other));
                 }}
-                options={LOGO_COLOR_OPTIONS}
-                hint="Green is the CASEBOX logo color (#6DB161)."
+                hint="Choose a color or paste its hex code, then select Add color."
                 testId="phone-case-colors"
               />
               <TagSelect
@@ -777,11 +780,30 @@ export default function AdminTemplateProducts() {
                 testId="phone-case-models"
               />
               <div className="grid grid-cols-2 gap-3">
-                <select value={form.case_type} onChange={(e) => set("case_type", e.target.value)} className="form-field">
-                  {TEMPLATE_CASE_TYPES.map((c) => <option key={c.slug} value={c.slug}>{c.label}</option>)}
+                <select
+                  required
+                  value={form.case_type}
+                  onChange={(e) => set("case_type", e.target.value)}
+                  className="form-field"
+                  data-testid="case-type-select"
+                >
+                  <option value="" disabled>
+                    {caseTypes.length ? "Case type" : "No case types yet"}
+                  </option>
+                  {caseTypes.map((c) => (
+                    <option key={c.id || c.slug} value={c.slug}>{c.name}</option>
+                  ))}
+                  {form.case_type && !caseTypes.some((c) => c.slug === form.case_type) && (
+                    <option value={form.case_type}>{form.case_type}</option>
+                  )}
                 </select>
                 <input placeholder="Material" value={form.material} onChange={(e) => set("material", e.target.value)} className="form-field" />
               </div>
+              {caseTypes.length === 0 && (
+                <p className="text-[11px] text-amber-400/80">
+                  Add case types under Catalog → Case Types / Categories first.
+                </p>
+              )}
             </fieldset>
 
             <fieldset className="space-y-4">

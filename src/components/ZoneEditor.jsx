@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fabric } from "fabric";
+import * as fabric from "fabric";
 import {
   ZONE_KINDS,
   defaultCornerRadius,
@@ -12,7 +12,7 @@ import { LOGO_COLOR } from "../constants/brand";
 function makeZoneRect({ zone, interactive = false }) {
   const style = zoneKindStyle(zone.kind);
   const r = zone.rx ?? zone.ry ?? defaultCornerRadius(zone.width, zone.height);
-  const rect = new fabric.Rect({  
+  const rect = new fabric.Rect({
     left: zone.x,
     top: zone.y,
     width: zone.width,
@@ -23,6 +23,7 @@ function makeZoneRect({ zone, interactive = false }) {
     stroke: style.stroke,
     strokeWidth: 2,
     strokeDashArray: [6, 4],
+    strokeUniform: true,
     lockRotation: true,
     cornerColor: LOGO_COLOR,
     cornerSize: 10,
@@ -31,6 +32,7 @@ function makeZoneRect({ zone, interactive = false }) {
     evented: interactive,
     hasControls: interactive,
     hasBorders: interactive,
+    objectCaching: false,
   });
   rect.zoneId = zone.id;
   rect.zoneKind = zone.kind;
@@ -68,7 +70,10 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
     const c = fabricRef.current;
     const el = containerRef.current;
     const { w, h } = imageSizeRef.current;
-    if (c && el && w && h) fitFabricCanvas(c, el, w, h, 460);
+    if (!c || !el || !w || !h) return;
+    // Dialog may still be measuring; skip zero-width until layout settles.
+    if (el.clientWidth < 40) return;
+    fitFabricCanvas(c, el, w, h, 460);
   }, []);
 
   const emitZones = useCallback(
@@ -162,9 +167,8 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
     const isBlob = src.startsWith("blob:");
     const loadOpts = isBlob ? {} : { crossOrigin: "anonymous" };
 
-    fabric.Image.fromURL(
-      src,
-      (img) => {
+    fabric.Image.fromURL(src, loadOpts)
+      .then((img) => {
         if (imageFile) URL.revokeObjectURL(src);
         if (cancelled) return;
         if (!img) {
@@ -197,7 +201,7 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
           originY: "top",
         });
         c.add(img);
-        c.sendToBack(img);
+        c.sendObjectToBack(img);
 
         renderAllZones(c, zonesRef.current);
 
@@ -207,7 +211,7 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
             if (opt.target.zoneId) setActiveZoneId(opt.target.zoneId);
             return;
           }
-          const p = c.getPointer(opt.e);
+          const p = c.getScenePoint(opt.e);
           drawingRef.current = { x: p.x, y: p.y };
           if (draftRectRef.current) {
             c.remove(draftRectRef.current);
@@ -217,7 +221,7 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
 
         c.on("mouse:move", (opt) => {
           if (!drawingRef.current) return;
-          const p = c.getPointer(opt.e);
+          const p = c.getScenePoint(opt.e);
           const x = Math.min(drawingRef.current.x, p.x);
           const y = Math.min(drawingRef.current.y, p.y);
           const w2 = Math.abs(p.x - drawingRef.current.x);
@@ -235,8 +239,10 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
             stroke: style.stroke,
             strokeWidth: 2,
             strokeDashArray: [6, 4],
+            strokeUniform: true,
             selectable: false,
             evented: false,
+            objectCaching: false,
           });
           c.add(draft);
           draftRectRef.current = draft;
@@ -283,14 +289,25 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
           c.renderAll();
         });
 
-        requestAnimationFrame(() => {
+        // Fit after layout: dialog width is often 0 on the first paint.
+        const scheduleFit = () => {
           fitCanvas();
           c.renderAll();
+        };
+        requestAnimationFrame(() => {
+          scheduleFit();
+          requestAnimationFrame(scheduleFit);
         });
+        setTimeout(scheduleFit, 50);
+        setTimeout(scheduleFit, 200);
         setReady(true);
-      },
-      loadOpts
-    );
+      })
+      .catch(() => {
+        if (imageFile) URL.revokeObjectURL(src);
+        if (!cancelled) {
+          setLoadError("Could not load template image. Check the file is a valid PNG.");
+        }
+      });
 
     const currentRectMap = rectMapRef.current;
     return () => {
@@ -367,7 +384,7 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
 
       <div
         ref={containerRef}
-        className="w-full flex justify-center items-start rounded-lg border border-white/10 p-2 min-h-[200px] max-h-[480px] overflow-hidden"
+        className="zone-editor-stage w-full flex justify-center items-center rounded-lg border border-white/10 p-2 min-h-[200px] h-[460px] max-h-[460px] overflow-hidden"
         style={{
           backgroundColor: "#18181b",
           backgroundImage:
@@ -376,7 +393,7 @@ export default function ZoneEditor({ imageFile, imageUrl, zones, onZonesChange, 
           backgroundPosition: "0 0, 0 8px, 8px -8px, -8px 0",
         }}
       >
-        <canvas ref={canvasElRef} data-testid="zone-editor-canvas" className="block max-w-full h-auto" />
+        <canvas ref={canvasElRef} data-testid="zone-editor-canvas" className="block" />
       </div>
 
       {zones.length > 0 && (

@@ -1,14 +1,12 @@
+/* Custom premium fonts */
+
+@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300;12..96,400;12..96,500;12..96,600;12..96,700&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
+
 @tailwind base;
 
 @tailwind components;
 
 @tailwind utilities;
-
-
-
-/* Custom premium fonts */
-
-@import url("https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,300;12..96,400;12..96,500;12..96,600;12..96,700&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap");
 
 
 
@@ -906,11 +904,24 @@
 }
 
 @media (max-width: 767px) {
+    .product-card-action-bar.is-mobile {
+        bottom: 0.5rem;
+        width: calc(100% - 0.5rem);
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        justify-items: center;
+        gap: 0.25rem;
+        padding: 0.25rem;
+        border-radius: 0.875rem;
+    }
+
+    .product-card-action-bar.is-mobile .product-card-action-btn,
     .product-card-premium--mini .product-card-action-btn {
-        width: 2.75rem;
-        height: 2.75rem;
-        min-width: 2.75rem;
-        min-height: 2.75rem;
+        width: 2.5rem;
+        height: 2.5rem;
+        min-width: 2.5rem;
+        min-height: 2.5rem;
+        border-radius: 0.75rem;
     }
 }
 
@@ -1341,5 +1352,25 @@ select option {
     .gallery-tile--tall {
         grid-row: span 2;
     }
+}
+
+/* Admin case-overlay zone editor — keep Fabric PNG preview inside the stage */
+.zone-editor-stage {
+    position: relative;
+    isolation: isolate;
+}
+
+.zone-editor-stage .canvas-container {
+    max-width: 100% !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    overflow: hidden !important;
+}
+
+.zone-editor-stage .canvas-container,
+.zone-editor-stage .upper-canvas,
+.zone-editor-stage .lower-canvas,
+.zone-editor-stage canvas {
+    max-width: 100%;
 }
 

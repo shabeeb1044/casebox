@@ -1,3 +1,4 @@
+import { Suspense, lazy } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 
 import { Toaster } from "sonner";
@@ -11,6 +12,8 @@ import Footer from "./components/Footer";
 
 import BottomNav from "./components/BottomNav";
 
+import WhatsAppFloat from "./components/WhatsAppFloat";
+
 import Home from "./pages/Home";
 
 import Shop from "./pages/Shop";
@@ -18,7 +21,7 @@ import Shop from "./pages/Shop";
 import TemplateDetail from "./pages/TemplateDetail";
 
 import Cart from "./pages/Cart";
-import Customize from "./pages/Customize";
+const Customize = lazy(() => import("./pages/Customize"));
 
 import Checkout from "./pages/Checkout";
 
@@ -75,6 +78,7 @@ import AdminSettings from "./pages/admin/AdminSettings";
 import AdminPromoCodes from "./pages/admin/AdminPromoCodes";
 
 import AdminPopupOffers from "./pages/admin/AdminPopupOffers";
+import AdminCaseTypes from "./pages/admin/AdminCaseTypes";
 
 import AdminContact from "./pages/admin/AdminContact";
 
@@ -103,7 +107,14 @@ function App() {
             <Route path="/shop" element={<Shop />} />
             <Route path="/template/:slug" element={<TemplateDetail />} />
             <Route path="/cart" element={<Cart />} />
-            <Route path="/customize" element={<Customize />} />
+            <Route
+              path="/customize"
+              element={
+                <Suspense fallback={<div className="p-10 text-center text-white/50">Loading customizer…</div>}>
+                  <Customize />
+                </Suspense>
+              }
+            />
 
           <Route path="/checkout" element={<RequireAuth><Checkout /></RequireAuth>} />
 
@@ -154,6 +165,7 @@ function App() {
             <Route path="catalog" element={<AdminCatalog />} />
 
             <Route path="catalog/templates" element={<AdminTemplates />} />
+            <Route path="case-types" element={<AdminCaseTypes />} />
 
             <Route path="template-products" element={<AdminTemplateProducts />} />
 
@@ -176,6 +188,8 @@ function App() {
         </div>
 
         <BottomNav />
+
+        <WhatsAppFloat />
 
         <Toaster theme="dark" position="top-right" />
 

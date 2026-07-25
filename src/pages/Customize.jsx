@@ -1,14 +1,11 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { fabric } from "fabric";
 import { useDropzone } from "react-dropzone";
 import { toast } from "sonner";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { setDraft, getDraft } from "../lib/draft";
-import { normalizeMaskZones, fabricClipPathForMaskZones } from "../lib/cameraZone";
-import { fitFabricCanvas } from "../lib/fabricFit";
-import { getTemplateImageUrl } from "../lib/templateImage";
+import { TemplateRenderer } from "../lib/caseTemplate";
 import CatalogImage from "../components/CatalogImage";
 import {
   ArrowLeft,
@@ -18,7 +15,6 @@ import {
   ZoomIn,
   ZoomOut,
   Trash2,
-  Check,
   ShoppingBag,
 } from "lucide-react";
 
@@ -41,7 +37,6 @@ export default function Customize() {
 
   useEffect(() => {
     api.get("/brands").then((r) => setBrands(r.data));
-    api.get("/products").then((r) => setProducts(r.data));
     const d = getDraft();
     if (d.brand) setBrand(d.brand);
     if (d.model) setModel(d.model);
@@ -52,18 +47,40 @@ export default function Customize() {
     if (brand) api.get(`/models?brand_id=${brand.id}`).then((r) => setModels(r.data));
   }, [brand]);
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!brand || !model) {
+      setProducts([]);
+      return undefined;
+    }
+    api.get("/products", { params: { brand_id: brand.id, model_id: model.id } }).then((r) => {
+      if (cancelled) return;
+      setProducts(r.data);
+      setProduct((current) => {
+        if (!current || r.data.some((p) => p.id === current.id)) return current;
+        setDraft({ product: null });
+        return null;
+      });
+    }).catch(() => {
+      if (!cancelled) setProducts([]);
+    });
+    return () => { cancelled = true; };
+  }, [brand, model]);
+
   const next = () => setStep((s) => Math.min(3, s + 1));
   const prev = () => setStep((s) => Math.max(0, s - 1));
 
   const selectBrand = (b) => {
     setBrand(b);
     setModel(null);
-    setDraft({ brand: b, model: null });
+    setProduct(null);
+    setDraft({ brand: b, model: null, product: null });
     next();
   };
   const selectModel = (m) => {
     setModel(m);
-    setDraft({ model: m });
+    setProduct(null);
+    setDraft({ model: m, product: null });
     next();
   };
   const selectProduct = (p) => {
@@ -227,153 +244,85 @@ function ProductStep({ products, onSelect, selected }) {
           </button>
         ))}
       </div>
+      {products.length === 0 && (
+        <div className="glass rounded-2xl p-8 text-center text-white/55">
+          No active case types are configured for this phone model yet.
+        </div>
+      )}
     </div>
   );
 }
 
 function DesignStep({ brand, model, product, onDone }) {
   const canvasContainerRef = useRef(null);
-  const canvasElRef = useRef(null);
-  const canvasRef = useRef(null);
-  const imgObjRef = useRef(null);
-  const frameRef = useRef(null);
-  const sceneSizeRef = useRef({ w: 360, h: 720 });
+  const rendererRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [uploadedUrl, setUploadedUrl] = useState(null);
-  const [template, setTemplate] = useState(null);
   const [templateReady, setTemplateReady] = useState(false);
-  const useTemplate = Boolean(template);
-  const maskZones = normalizeMaskZones(template);
-
-  const fitCanvas = useCallback(() => {
-    const c = canvasRef.current;
-    const el = canvasContainerRef.current;
-    const { w, h } = sceneSizeRef.current;
-    if (c && el) fitFabricCanvas(c, el, w, h, 520);
-  }, []);
-
-  const sceneSize = useCallback(() => {
-    const c = canvasRef.current;
-    if (!c) return sceneSizeRef.current;
-    const zoom = c.getZoom() || 1;
-    return {
-      w: c.getWidth() / zoom,
-      h: c.getHeight() / zoom,
-    };
-  }, []);
-
-  const applyMaskClip = (obj) => {
-    const { w, h } = sceneSizeRef.current;
-    const clip = fabricClipPathForMaskZones(maskZones, w, h);
-    if (clip) obj.clipPath = clip;
-  };
-
-  const loadFrameOverlay = (c, tpl) => {
-    const url = getTemplateImageUrl(tpl.file_path);
-    if (!url) return;
-    fabric.Image.fromURL(url, (img) => {
-      if (!canvasRef.current || !img) return;
-      if (frameRef.current) c.remove(frameRef.current);
-      const cw = tpl.canvas_width || img.width;
-      const ch = tpl.canvas_height || img.height;
-      img.set({
-        selectable: false,
-        evented: false,
-        hasControls: false,
-        hasBorders: false,
-        left: 0,
-        top: 0,
-        scaleX: cw / img.width,
-        scaleY: ch / img.height,
-      });
-      c.add(img);
-      frameRef.current = img;
-      c.bringToFront(img);
-      c.renderAll();
-    }, { crossOrigin: "anonymous" });
-  };
+  const [hasTemplate, setHasTemplate] = useState(false);
+  const [templateId, setTemplateId] = useState(null);
+  const [initError, setInitError] = useState(null);
 
   useEffect(() => {
-    let cancelled = false;
+    let disposed = false;
+    const container = canvasContainerRef.current;
+    if (!container) return undefined;
+
+    const renderer = new TemplateRenderer({
+      containerEl: container,
+      allowOverflow: false,
+      editMode: true,
+      maxHeight: 560,
+    });
+    rendererRef.current = renderer;
+
     (async () => {
       try {
-        const r = await api.get("/templates", {
-          params: { model_id: model.id, case_type_slug: product.slug },
+        await renderer.init();
+        if (disposed) return;
+        await renderer.loadForModel({
+          modelId: model.id,
+          caseTypeSlug: product.slug,
         });
-        if (!cancelled) setTemplate(r.data);
-      } catch (e) {
-        if (!cancelled && e.response?.status !== 404) console.error(e);
+        if (disposed) return;
+        setHasTemplate(Boolean(renderer.template));
+        setTemplateId(renderer.template?.id || null);
+        setInitError(null);
+        if (renderer.printArea) {
+          console.info("[Customize] print area", renderer.printArea);
+        }
+      } catch (err) {
+        console.error("[Customize] template renderer init failed", err);
+        if (!disposed) setInitError(err?.message || "Canvas failed to load");
       } finally {
-        if (!cancelled) setTemplateReady(true);
+        if (!disposed) setTemplateReady(true);
       }
     })();
-    return () => { cancelled = true; };
+
+    return () => {
+      disposed = true;
+      try {
+        renderer.dispose();
+      } catch (e) {
+        console.warn("[Customize] dispose error", e);
+      }
+      rendererRef.current = null;
+    };
   }, [model.id, product.slug]);
 
-  useEffect(() => {
-    if (!templateReady) return;
-    const w = template?.canvas_width ?? 360;
-    const h = template?.canvas_height ?? 720;
-    sceneSizeRef.current = { w, h };
-    const c = new fabric.Canvas(canvasElRef.current, {
-      width: w,
-      height: h,
-      backgroundColor: "#0c0c0e",
-      preserveObjectStacking: true,
-    });
-    canvasRef.current = c;
-    if (template) loadFrameOverlay(c, template);
-    requestAnimationFrame(() => {
-      fitCanvas();
-      c.renderAll();
-    });
-    return () => {
-      c.dispose();
-      canvasRef.current = null;
-      frameRef.current = null;
-    };
-  }, [templateReady, template, fitCanvas]);
-
-  useEffect(() => {
-    if (!templateReady) return;
-    const el = canvasContainerRef.current;
-    if (!el) return;
-    const ro = new ResizeObserver(() => fitCanvas());
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [templateReady, fitCanvas]);
-
-  const placeUserImage = (c, img) => {
-    if (imgObjRef.current) c.remove(imgObjRef.current);
-    const { w: sceneW, h: sceneH } = sceneSize();
-    const scale = Math.min((sceneW * 0.9) / img.width, (sceneH * 0.9) / img.height);
-    img.scale(scale);
-    img.set({
-      left: sceneW / 2,
-      top: sceneH / 2,
-      originX: "center",
-      originY: "center",
-    });
-    if (maskZones.length) applyMaskClip(img);
-    c.add(img);
-    c.sendToBack(img);
-    imgObjRef.current = img;
-    if (frameRef.current) c.bringToFront(frameRef.current);
-    c.setActiveObject(img);
-    c.renderAll();
-  };
   const onDrop = async (files) => {
     const file = files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      fabric.Image.fromURL(reader.result, (img) => {
-        const c = canvasRef.current;
-        if (!c) return;
-        placeUserImage(c, img);
-      });
-    };
-    reader.readAsDataURL(file);
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+
+    try {
+      await renderer.setArtworkFromFile(file);
+    } catch (error) {
+      console.error("Failed to load the selected design", error);
+      toast.error("Could not load this image");
+      return;
+    }
 
     setUploading(true);
     const form = new FormData();
@@ -386,6 +335,7 @@ function DesignStep({ brand, model, product, onDone }) {
       setDraft({ design_url: r.data.url });
     } catch (e) {
       console.error(e);
+      toast.error("Upload failed");
     } finally {
       setUploading(false);
     }
@@ -397,105 +347,58 @@ function DesignStep({ brand, model, product, onDone }) {
     multiple: false,
   });
 
-  const rotate = () => {
-    const o = imgObjRef.current;
-    if (o) {
-      o.rotate((o.angle || 0) + 15);
-      canvasRef.current.renderAll();
-    }
-  };
-  const zoom = (factor) => {
-    const o = imgObjRef.current;
-    if (o) {
-      o.scale(o.scaleX * factor);
-      canvasRef.current.renderAll();
-    }
-  };
+  const rotate = () => rendererRef.current?.rotate(15);
+  const zoom = (factor) => rendererRef.current?.zoom(factor);
   const clearImg = () => {
-    const c = canvasRef.current;
-    if (!c) return;
-    if (imgObjRef.current) {
-      c.remove(imgObjRef.current);
-      imgObjRef.current = null;
-    }
-    if (!template) c.remove(...c.getObjects());
-    else if (frameRef.current) c.bringToFront(frameRef.current);
-    c.renderAll();
+    rendererRef.current?.clearArtwork();
     setUploadedUrl(null);
   };
 
-  const captureTransform = () => {
-    const img = imgObjRef.current;
-    if (!img) return null;
-    return {
-      left: img.left,
-      top: img.top,
-      scaleX: img.scaleX,
-      scaleY: img.scaleY,
-      angle: img.angle || 0,
-      originX: img.originX,
-      originY: img.originY,
-    };
-  };
-
   const handleAddToCart = async () => {
+    const draft = getDraft();
     if (!draft.brand || !draft.model || !draft.product || !uploadedUrl) return;
+    const renderer = rendererRef.current;
 
     try {
-      let draftUpdate = {
-        design_url: uploadedUrl,
-        preview_url: uploadedUrl,
-        design_transform: null,
-        template_id: template?.id || null,
-      };
-
-      if (canvasRef.current && designObjRef.current) {
-        const c = canvasRef.current;
-        draftUpdate.preview_url = await getCanvasPreview(c);
-        draftUpdate.design_transform = {
-          left: designObjRef.current.left,
-          top: designObjRef.current.top,
-          scaleX: designObjRef.current.scaleX,
-          scaleY: designObjRef.current.scaleY,
-          angle: designObjRef.current.angle,
-          zoom: c.getZoom() || 1,
-        };
-      }
+      const preview_url =
+        (await renderer?.exportPreviewDataUrl(1)) || uploadedUrl;
+      const print = renderer?.getPrintPayload() || {};
 
       addToCart({
         template_product_id: null,
         brand: draft.brand,
         model: draft.model,
         product: draft.product,
-        design_url: draftUpdate.design_url,
-        preview_url: draftUpdate.preview_url,
-        design_transform: draftUpdate.design_transform,
-        template_id: draftUpdate.template_id,
+        design_url: uploadedUrl,
+        preview_url,
+        design_transform: print.design_transform,
+        template_id: print.template_id || templateId,
         quantity: 1,
       });
-      
+
       toast.success("Design added to cart");
     } catch (e) {
+      console.error(e);
       toast.error("Failed to add to cart");
     }
   };
 
   const handleContinue = async () => {
     if (!uploadedUrl) return;
-    const c = canvasRef.current;
-    c.renderAll();
-    const dataUrl = c.toDataURL({ format: "png", quality: 0.9 });
+    const renderer = rendererRef.current;
+    const dataUrl = (await renderer?.exportPreviewDataUrl(1)) || uploadedUrl;
     const blob = await (await fetch(dataUrl)).blob();
     const form = new FormData();
     form.append("file", new File([blob], "preview.png", { type: "image/png" }));
     const r = await api.post("/upload/preview", form, {
       headers: { "Content-Type": "multipart/form-data" },
     });
+    const print = renderer?.getPrintPayload() || {};
     setDraft({
       preview_url: r.data.url,
       design_url: uploadedUrl,
-      design_transform: captureTransform(),
-      template_id: template?.id || null,
+      design_transform: print.design_transform,
+      template_id: print.template_id || templateId,
       brand,
       model,
       product,
@@ -509,22 +412,23 @@ function DesignStep({ brand, model, product, onDone }) {
       <h1 className="font-display text-4xl lg:text-5xl mt-3 mb-8">
         Make it yours.
       </h1>
-      {!templateReady ? (
-        <div className="text-white/50 text-sm py-20 text-center">Loading canvas…</div>
-      ) : (
       <div className="grid lg:grid-cols-12 gap-6">
         <div className="lg:col-span-8 glass rounded-2xl overflow-hidden min-h-[400px] lg:min-h-[600px] relative flex flex-col items-center justify-center p-4">
+          {!templateReady && (
+            <div className="absolute inset-0 z-20 grid place-items-center bg-black/40 text-white/50 text-sm">
+              Loading canvas…
+            </div>
+          )}
+          {initError && (
+            <div className="absolute inset-x-4 top-4 z-20 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+              {initError}
+            </div>
+          )}
           <div
             ref={canvasContainerRef}
-            className="w-full max-w-full flex justify-center items-center"
-          >
-            <div className="relative inline-block max-w-full">
-              {!useTemplate && (
-                <div className="absolute inset-0 pointer-events-none z-10 rounded-[44px] border-[6px] border-zinc-900 shadow-[inset_0_0_40px_rgba(0,0,0,0.6)]" />
-              )}
-              <canvas ref={canvasElRef} className={`block max-w-full ${useTemplate ? "rounded-lg" : "rounded-[40px]"}`} />
-            </div>
-          </div>
+            className={`w-full max-w-full flex justify-center items-center min-h-[360px] ${!hasTemplate && templateReady ? "rounded-[40px] border-[6px] border-solid border-zinc-900 shadow-[inset_0_0_40px_rgba(0,0,0,0.6)]" : ""}`}
+            data-testid="case-canvas-host"
+          />
           <div className="absolute bottom-4 left-4 font-mono text-[10px] uppercase tracking-widest text-white/40">
             {brand.name} · {model.name} · {product.name}
           </div>
@@ -554,6 +458,7 @@ function DesignStep({ brand, model, product, onDone }) {
             <div className="label-eyebrow mb-3">Adjust</div>
             <div className="grid grid-cols-4 gap-2">
               <button
+                type="button"
                 onClick={() => zoom(1.1)}
                 data-testid="zoom-in"
                 className="glass-2 rounded-lg p-3 grid place-items-center hover:bg-white/10"
@@ -561,6 +466,7 @@ function DesignStep({ brand, model, product, onDone }) {
                 <ZoomIn className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={() => zoom(0.9)}
                 data-testid="zoom-out"
                 className="glass-2 rounded-lg p-3 grid place-items-center hover:bg-white/10"
@@ -568,6 +474,7 @@ function DesignStep({ brand, model, product, onDone }) {
                 <ZoomOut className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={rotate}
                 data-testid="rotate"
                 className="glass-2 rounded-lg p-3 grid place-items-center hover:bg-white/10"
@@ -575,6 +482,7 @@ function DesignStep({ brand, model, product, onDone }) {
                 <RotateCw className="w-4 h-4" />
               </button>
               <button
+                type="button"
                 onClick={clearImg}
                 data-testid="clear-img"
                 className="glass-2 rounded-lg p-3 grid place-items-center hover:bg-white/10"
@@ -583,7 +491,7 @@ function DesignStep({ brand, model, product, onDone }) {
               </button>
             </div>
             <div className="text-xs text-white/40 mt-2">
-              Drag image inside canvas to reposition. Artwork is clipped away from all mask zones.
+              Drag · scroll/pinch zoom · double-click reset. Artwork is clipped to the print area (camera/flash holes punched out).
             </div>
           </div>
 
@@ -607,6 +515,7 @@ function DesignStep({ brand, model, product, onDone }) {
 
           <div className="flex gap-3">
             <button
+              type="button"
               data-testid="add-to-cart-btn"
               onClick={handleAddToCart}
               disabled={!uploadedUrl}
@@ -616,6 +525,7 @@ function DesignStep({ brand, model, product, onDone }) {
               Add to Cart
             </button>
             <button
+              type="button"
               data-testid="continue-checkout"
               onClick={handleContinue}
               disabled={!uploadedUrl}
@@ -626,7 +536,6 @@ function DesignStep({ brand, model, product, onDone }) {
           </div>
         </div>
       </div>
-      )}
     </div>
   );
 }

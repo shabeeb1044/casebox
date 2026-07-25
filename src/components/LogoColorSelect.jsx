@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { getColorHex } from "../constants/colorSwatch";
 import { LOGO_COLOR } from "../constants/brand";
 
@@ -46,6 +47,8 @@ export default function LogoColorSelect({
   const selected = Array.isArray(value) ? value : [];
   const selectedLower = new Set(selected.map((c) => c.toLowerCase()));
   const logoColorName = options.find((c) => getColorHex(c)?.toLowerCase() === LOGO_COLOR) || "Green";
+  const [customHex, setCustomHex] = useState("#6DB161");
+  const [hexError, setHexError] = useState("");
 
   const toggle = (color) => {
     const key = color.toLowerCase();
@@ -56,31 +59,87 @@ export default function LogoColorSelect({
     }
   };
 
-  if (!options.length) return null;
+  const addCustomColor = () => {
+    const rawHex = customHex.trim();
+    const normalizedHex = (rawHex.startsWith("#") ? rawHex : `#${rawHex}`).toUpperCase();
+    if (!/^#([0-9A-F]{3}|[0-9A-F]{6})$/.test(normalizedHex)) {
+      setHexError("Enter a valid hex color, for example #6DB161.");
+      return;
+    }
+
+    setHexError("");
+    if (!selectedLower.has(normalizedHex.toLowerCase())) {
+      onChange([...selected, normalizedHex]);
+    }
+  };
 
   return (
     <div data-testid={testId}>
       {label && <label className="text-xs text-white/50 block mb-2">{label}</label>}
-      <div className="flex flex-wrap gap-2.5">
-        {options.map((color) => (
-          <ColorDot
-            key={color}
-            color={color}
-            selected={selectedLower.has(color.toLowerCase())}
-            onClick={() => toggle(color)}
-            isLogoColor={color.toLowerCase() === logoColorName.toLowerCase()}
-          />
-        ))}
+      {options.length > 0 && (
+        <div className="flex flex-wrap gap-2.5">
+          {options.map((color) => (
+            <ColorDot
+              key={color}
+              color={color}
+              selected={selectedLower.has(color.toLowerCase())}
+              onClick={() => toggle(color)}
+              isLogoColor={color.toLowerCase() === logoColorName.toLowerCase()}
+            />
+          ))}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 mt-3">
+        <input
+          type="color"
+          value={getColorHex(customHex) || "#6DB161"}
+          onChange={(event) => {
+            setCustomHex(event.target.value.toUpperCase());
+            setHexError("");
+          }}
+          aria-label="Choose a custom color"
+          title="Choose a custom color"
+          className="w-11 h-10 rounded-lg border border-white/15 bg-transparent p-1 cursor-pointer"
+        />
+        <input
+          type="text"
+          value={customHex}
+          onChange={(event) => {
+            setCustomHex(event.target.value);
+            setHexError("");
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              addCustomColor();
+            }
+          }}
+          placeholder="#6DB161"
+          aria-label="Custom color hex code"
+          aria-invalid={Boolean(hexError)}
+          className="form-field flex-1 min-w-[140px] font-mono uppercase"
+        />
+        <button
+          type="button"
+          onClick={addCustomColor}
+          className="h-10 rounded-lg border border-brand/40 bg-brand/15 px-4 text-sm text-white hover:bg-brand/25 transition-colors"
+        >
+          Add color
+        </button>
       </div>
+      {hexError && <p className="text-[11px] text-red-400 mt-1">{hexError}</p>}
       {selected.length > 0 && (
         <div className="flex flex-wrap gap-1.5 mt-2">
           {selected.map((color) => (
-            <span
+            <button
+              type="button"
               key={color}
-              className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-brand/15 border border-brand/30 text-white/80"
+              onClick={() => toggle(color)}
+              title={`Remove ${color}`}
+              className="text-[10px] font-mono uppercase tracking-wider px-2 py-0.5 rounded-full bg-brand/15 border border-brand/30 text-white/80 hover:bg-red-500/15 hover:border-red-400/40"
             >
-              {color}
-            </span>
+              {color} ×
+            </button>
           ))}
         </div>
       )}

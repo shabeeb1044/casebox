@@ -9,12 +9,22 @@ export function buildAuthSecurityPayload(formLoadedAt, honeypot = "") {
 /** Props for a hidden honeypot field — bots often fill visible-looking traps. */
 export function honeypotFieldProps(value, onChange) {
   return {
+    type: "text",
     tabIndex: -1,
     autoComplete: "off",
     "aria-hidden": true,
     value,
     onChange,
-    name: "website",
+    // Obscure name — "website" triggers browser/password-manager autofill and false bot blocks.
+    name: "company_fax",
+    readOnly: true,
+    onFocus: (e) => {
+      e.target.readOnly = false;
+    },
+    "data-lpignore": "true",
+    "data-1p-ignore": true,
+    "data-bwignore": "",
+    "data-form-type": "other",
   };
 }
 

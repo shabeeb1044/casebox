@@ -133,46 +133,51 @@ export const POLICY_PAGES = {
   returns: {
     slug: "returns",
     path: "/returns",
-    title: "Return & Refund Policy",
+    title: "Refund & Replacement Policy",
     eyebrow: "Legal",
-    lastUpdated: LAST_UPDATED,
-    intro: `Because ${COMPANY_NAME} products are custom-made to your design and phone model, our return policy differs from standard retail. Please review before ordering.`,
+    lastUpdated: "July 15, 2026",
+    intro:
+      "At Casebox, every product is carefully inspected and quality-checked before dispatch. If you receive a damaged, defective, or incorrect product, we’re here to help.",
     sections: [
       {
-        heading: "Custom & personalized orders",
+        heading: "Refund Eligibility",
         body: [
-          "Custom cases made to your uploaded design, text, or specifications are generally not eligible for return or exchange unless there is a manufacturing defect or error on our part.",
-          "Please review mockups and order details carefully before confirming payment.",
+          "Refunds will be issued only under the following circumstances:",
+          "Out-of-Stock Situations: If an order is placed and the product becomes unavailable or is found to be out of stock, the full amount paid by the customer will be refunded within 4-5 working days.",
         ],
       },
       {
-        heading: "Template / shop orders",
+        heading: "Replacement Only",
         body: [
-          "Pre-designed template cases may be eligible for return if the product is unused, in original condition, and reported within 48 hours of delivery.",
-          "Returns for change of mind are not accepted on customized or printed-to-order items.",
+          "We offer replacements only. Refunds are not provided under any circumstances.",
         ],
       },
       {
-        heading: "Defective or incorrect orders",
+        heading: "Unboxing Video Requirement",
         body: [
-          "If you receive a case with a print defect, wrong model, or damage caused during production, contact us within 48 hours of delivery with your order ID and clear photos.",
-          "Verified issues will be resolved with a free reprint or replacement at our discretion.",
-          "Shipping damage must be reported with unboxing photos where possible so we can assist with courier claims.",
+          "A complete, uninterrupted unboxing video is mandatory to process any replacement request.",
+          "The video must clearly show the sealed package being opened from the beginning.",
+          "The product and the issue must be clearly visible.",
+          "Claims without a complete unboxing video will not be accepted.",
         ],
       },
       {
-        heading: "Refund process",
+        heading: "Eligibility for Replacement",
         body: [
-          "Approved refunds are processed to the original UPI payment method within 5–7 business days after verification.",
-          "Partial refunds may apply if only part of an order is affected.",
-          "Shipping fees are non-refundable unless the return is due to our error.",
+          "Your replacement request will be approved only if:",
+          "You receive a damaged, defective, or incorrect product.",
+          "You contact us within 48 hours of delivery.",
+          "You provide a valid unboxing video as proof.",
+          "Camera cutout or camera coverage differences based on phone model design are not considered manufacturing defects.",
+          "Damage caused by accidental drops, misuse, improper installation, scratches after use, or normal wear and tear is not eligible for replacement.",
         ],
       },
       {
-        heading: "How to request a return or refund",
+        heading: "How to File a Replacement Request",
         body: [
-          `Contact us at ${CONTACT.email} or ${CONTACT.instagram.handle} with your order ID, photos of the issue, and a brief description.`,
-          "Our team will review your request and respond within 24–48 hours.",
+          "Note your Order ID from the Order History page.",
+          "Send the defect/damage video to our WhatsApp (+918137953532) with your Order ID.",
+          "Our team will verify your request, and if valid, process the replacement promptly.",
         ],
       },
     ],
@@ -253,7 +258,8 @@ export const FAQ_ITEMS = [
   },
   {
     question: "Can I return or exchange my case?",
-    answer: "Custom-made cases are non-returnable unless there is a defect or error on our part. See our Return & Refund Policy for full details.",
+    answer:
+      "We offer replacements only for damaged, defective, or incorrect products when you contact us within 48 hours of delivery with a complete unboxing video. Refunds apply only for out-of-stock situations. See our Refund & Replacement Policy for full details.",
   },
   {
     question: "What if my design has a mistake?",

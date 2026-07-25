@@ -3,7 +3,6 @@ import { useDropzone } from "react-dropzone";
 import { toast } from "sonner";
 import { Plus, Upload } from "lucide-react";
 import { api } from "../../lib/api";
-import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,7 +31,15 @@ import {
 } from "@/components/ui/select";
 import ZoneEditor from "../../components/ZoneEditor";
 import { normalizeMaskZones } from "../../lib/cameraZone";
-import { getTemplateImageUrl, validateTemplatePng } from "../../lib/templateImage";
+import {
+  TEMPLATE_MAX,
+  TEMPLATE_MIN,
+  TEMPLATE_PRINT_DPI,
+  TEMPLATE_RECOMMENDED,
+  getTemplateImageUrl,
+  templatePrintSize,
+  validateTemplatePng,
+} from "../../lib/templateImage";
 import {
   Table,
   TableBody,
@@ -76,12 +83,17 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
   const [canvasDims, setCanvasDims] = useState({ canvas_width: 0, canvas_height: 0 });
   const [submitting, setSubmitting] = useState(false);
   const [fileWarnings, setFileWarnings] = useState([]);
+  const [fileMeta, setFileMeta] = useState(null);
   const [validatingFile, setValidatingFile] = useState(false);
+
+  const recommendedPrint = templatePrintSize(
+    TEMPLATE_RECOMMENDED.width,
+    TEMPLATE_RECOMMENDED.height
+  );
 
   useEffect(() => {
     if (!open) return;
     api.get("/brands").then((r) => setBrands(r.data));
-    api.get("/products").then((r) => setCaseTypes(r.data));
     if (replaceTemplate) {
       setBrandId(replaceTemplate.brand_id);
       setModelId(replaceTemplate.model_id);
@@ -93,6 +105,19 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
       });
       setExistingVersion(replaceTemplate.version);
       setFile(null);
+      setFileWarnings([]);
+      setFileMeta(
+        replaceTemplate.canvas_width && replaceTemplate.canvas_height
+          ? {
+              width: replaceTemplate.canvas_width,
+              height: replaceTemplate.canvas_height,
+              print: templatePrintSize(
+                replaceTemplate.canvas_width,
+                replaceTemplate.canvas_height
+              ),
+            }
+          : null
+      );
     } else {
       setBrandId("");
       setModelId("");
@@ -102,16 +127,37 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
       setMaskZones([]);
       setCanvasDims({ canvas_width: 0, canvas_height: 0 });
       setFileWarnings([]);
+      setFileMeta(null);
     }
   }, [open, replaceTemplate]);
 
   useEffect(() => {
     if (!brandId) {
       setModels([]);
+      setCaseTypes([]);
       return;
     }
-    api.get(`/models?brand_id=${brandId}`).then((r) => setModels(r.data));
-  }, [brandId]);
+    api.get(`/models?brand_id=${brandId}`).then((modelResponse) => {
+      setModels(modelResponse.data);
+    });
+  }, [brandId, locked]);
+
+  useEffect(() => {
+    if (!modelId) {
+      setCaseTypes([]);
+      if (!locked) setCaseType("");
+      return;
+    }
+    api.get("/products", { params: { brand_id: brandId, model_id: modelId } })
+      .then((productResponse) => {
+        setCaseTypes(productResponse.data);
+        if (!locked) {
+          setCaseType((current) => (
+            productResponse.data.some((product) => product.slug === current) ? current : ""
+          ));
+        }
+      });
+  }, [brandId, modelId, locked]);
 
   useEffect(() => {
     if (!modelId || !caseType || locked) {
@@ -134,6 +180,7 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
     if (!f) return;
     setValidatingFile(true);
     setFileWarnings([]);
+    setFileMeta(null);
     try {
       const result = await validateTemplatePng(f);
       if (!result.ok) {
@@ -144,6 +191,11 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
         setFileWarnings(result.warnings);
         result.warnings.forEach((w) => toast.warning(w));
       }
+      setFileMeta({
+        width: result.width,
+        height: result.height,
+        print: result.print,
+      });
       setFile(f);
       setMaskZones([]);
     } finally {
@@ -292,6 +344,41 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
           <section>
             <div className="label-eyebrow mb-3">Step B — Upload phone PNG</div>
             <div
+              className="mb-3 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs text-white/65 space-y-1.5"
+              data-testid="template-size-guide"
+            >
+              <div>
+                <span className="text-white/40">Recommended size: </span>
+                <span className="font-mono text-white/90">
+                  {TEMPLATE_RECOMMENDED.width}×{TEMPLATE_RECOMMENDED.height} px
+                </span>
+                <span className="text-white/35"> · portrait ~9:19</span>
+              </div>
+              <div>
+                <span className="text-white/40">Accepted range: </span>
+                <span className="font-mono text-white/80">
+                  {TEMPLATE_MIN.width}×{TEMPLATE_MIN.height}
+                </span>
+                <span className="text-white/35"> – </span>
+                <span className="font-mono text-white/80">
+                  {TEMPLATE_MAX.width}×{TEMPLATE_MAX.height}
+                </span>
+                <span className="text-white/35"> · max 12 MB · PNG only</span>
+              </div>
+              <div>
+                <span className="text-white/40">Printable output @ {TEMPLATE_PRINT_DPI} DPI: </span>
+                <span className="font-mono text-white/80">
+                  {recommendedPrint.printW}×{recommendedPrint.printH} px
+                </span>
+                <span className="text-white/35">
+                  {" "}(~{recommendedPrint.inchesW}×{recommendedPrint.inchesH} in canvas)
+                </span>
+              </div>
+              <div className="text-white/40">
+                Transparent background PNG — not a studio mockup photo.
+              </div>
+            </div>
+            <div
               {...getRootProps()}
               data-testid="template-dropzone"
               className={`rounded-xl p-8 text-center cursor-pointer border border-dashed transition-colors ${
@@ -302,17 +389,30 @@ function UploadModal({ open, onOpenChange, onSuccess, replaceTemplate }) {
               <Upload className="w-6 h-6 mx-auto text-brand" />
               <div className="mt-2 text-sm">Drop plain phone PNG here or browse</div>
               <div className="text-xs text-white/40 mt-1">
-                PNG only · max 12MB · transparent background · hollow center (frame border only)
+                Best: {TEMPLATE_RECOMMENDED.width}×{TEMPLATE_RECOMMENDED.height} px PNG · transparent frame
               </div>
               {validatingFile && (
-                <div className="text-xs text-white/50 mt-2">Checking transparency…</div>
+                <div className="text-xs text-white/50 mt-2">Checking size &amp; transparency…</div>
               )}
             </div>
             {file && (
-              <div className="text-xs text-white/60 mt-2" data-testid="template-file-info">
-                {file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB
-                {canvasDims.canvas_width > 0 && (
-                  <span className="text-white/40"> · {canvasDims.canvas_width}×{canvasDims.canvas_height} px</span>
+              <div className="text-xs text-white/60 mt-2 space-y-1" data-testid="template-file-info">
+                <div>
+                  {file.name} · {(file.size / 1024 / 1024).toFixed(2)} MB
+                  {(fileMeta || canvasDims.canvas_width > 0) && (
+                    <span className="text-white/40">
+                      {" "}· {(fileMeta?.width || canvasDims.canvas_width)}×
+                      {(fileMeta?.height || canvasDims.canvas_height)} px
+                    </span>
+                  )}
+                </div>
+                {fileMeta?.print && (
+                  <div className="text-white/45" data-testid="template-print-size">
+                    Printable: {fileMeta.print.printW}×{fileMeta.print.printH} px @ {fileMeta.print.dpi} DPI
+                    <span className="text-white/30">
+                      {" "}(~{fileMeta.print.inchesW}×{fileMeta.print.inchesH} in)
+                    </span>
+                  </div>
                 )}
               </div>
             )}
@@ -384,6 +484,7 @@ function CloneModal({ open, onOpenChange, source, onSuccess, caseTypes = [] }) {
   const [models, setModels] = useState([]);
   const [brandId, setBrandId] = useState("");
   const [modelId, setModelId] = useState("");
+  const [caseSupported, setCaseSupported] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -391,20 +492,36 @@ function CloneModal({ open, onOpenChange, source, onSuccess, caseTypes = [] }) {
     api.get("/brands").then((r) => setBrands(r.data));
     setBrandId("");
     setModelId("");
+    setCaseSupported(true);
   }, [open]);
 
   useEffect(() => {
     if (!brandId) {
       setModels([]);
+      setCaseSupported(true);
       return;
     }
-    api.get(`/models?brand_id=${brandId}`).then((r) => {
+    api.get(`/models?brand_id=${brandId}`).then((modelResponse) => {
       const filtered = source
-        ? r.data.filter((m) => m.id !== source.model_id)
-        : r.data;
+        ? modelResponse.data.filter((m) => m.id !== source.model_id)
+        : modelResponse.data;
       setModels(filtered);
     });
   }, [brandId, source]);
+
+  useEffect(() => {
+    if (!brandId || !modelId || !source) {
+      setCaseSupported(true);
+      return;
+    }
+    api.get("/products", { params: { brand_id: brandId, model_id: modelId } })
+      .then((productResponse) => {
+        setCaseSupported(
+          productResponse.data.some((product) => product.slug === source.case_type_slug)
+        );
+      })
+      .catch(() => setCaseSupported(false));
+  }, [brandId, modelId, source]);
 
   const handleClone = async () => {
     if (!source || !modelId || !brandId) return;
@@ -473,13 +590,18 @@ function CloneModal({ open, onOpenChange, source, onSuccess, caseTypes = [] }) {
             </Select>
           </div>
         </div>
+        {!caseSupported && (
+          <p className="text-sm text-amber-400">
+            {caseLabel} is not active for this brand. Enable it in Catalog before cloning.
+          </p>
+        )}
         <DialogFooter>
           <Button variant="outline" data-testid="clone-template-cancel" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button
             data-testid="clone-template-confirm"
-            disabled={!modelId || !brandId || submitting}
+            disabled={!modelId || !brandId || !caseSupported || submitting}
             onClick={handleClone}
             className="bg-brand hover:bg-brand/90 text-white"
           >
@@ -532,7 +654,7 @@ export default function Templates() {
 
   useEffect(() => {
     load();
-    api.get("/products").then((r) => setCaseTypes(r.data)).catch(() => {});
+    api.get("/admin/products").then((r) => setCaseTypes(r.data)).catch(() => {});
   }, []);
 
   const toggleEnabled = async (tpl, enabled) => {
@@ -601,7 +723,7 @@ export default function Templates() {
               <TableHead className="text-white/50">Mask zones</TableHead>
               <TableHead className="text-white/50">Version</TableHead>
               <TableHead className="text-white/50">Uploaded</TableHead>
-              <TableHead className="text-white/50">Enabled</TableHead>
+              <TableHead className="w-20 text-center text-white/50">Active</TableHead>
               <TableHead className="text-white/50">Actions</TableHead>
             </TableRow>
           </TableHeader>
@@ -660,12 +782,29 @@ export default function Templates() {
                   <TableCell className="text-xs text-white/50">
                     {formatDate(tpl.updated_at || tpl.created_at)}
                   </TableCell>
-                  <TableCell>
-                    <Switch
+                  <TableCell className="w-20 text-center">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(tpl.enabled)}
+                      aria-label={`${tpl.enabled ? "Disable" : "Enable"} ${tpl.model_name} ${caseTypeLabel(caseTypes, tpl.case_type_slug)} template`}
+                      title={tpl.enabled ? "Click to disable template" : "Click to enable template"}
                       data-testid={`template-enabled-${tpl.id}`}
-                      checked={tpl.enabled}
-                      onCheckedChange={(v) => toggleEnabled(tpl, v)}
-                    />
+                      onClick={() => toggleEnabled(tpl, !tpl.enabled)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-black ${
+                        tpl.enabled
+                          ? "border-emerald-400/50 bg-emerald-500 hover:bg-emerald-400"
+                          : "border-white/15 bg-slate-700 hover:bg-slate-600"
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
+                          tpl.enabled ? "translate-x-6" : "translate-x-1"
+                        }`}
+                      />
+                      <span className="sr-only">{tpl.enabled ? "Enabled" : "Disabled"}</span>
+                    </button>
                   </TableCell>
                   <TableCell>
                     <div className="flex gap-2 flex-wrap">

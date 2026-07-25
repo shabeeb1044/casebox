@@ -37,8 +37,8 @@ export default function AdminLogin() {
   return (
     <div data-testid="admin-login" className="min-h-screen grid place-items-center px-6">
       <form onSubmit={submit} className="glass rounded-2xl p-10 w-full max-w-md relative">
-        <div className={HONEYPOT_CLASS}>
-          <label htmlFor="admin-honeypot">Website</label>
+        <div className={HONEYPOT_CLASS} aria-hidden="true">
+          <label htmlFor="admin-honeypot">Leave blank</label>
           <input id="admin-honeypot" {...honeypotFieldProps(honeypot, (e) => setHoneypot(e.target.value))} />
         </div>
         <div className="flex items-center gap-2 mb-8">

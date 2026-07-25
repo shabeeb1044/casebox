@@ -1,7 +1,6 @@
 import { X, Search } from "lucide-react";
 import {
   TEMPLATE_CATEGORIES,
-  TEMPLATE_CASE_TYPES,
   TEMPLATE_COLLECTIONS,
   TEMPLATE_PHONE_BRANDS,
   TEMPLATE_PRODUCT_TYPES,
@@ -23,7 +22,14 @@ const EMPTY = {
   in_stock: false,
 };
 
-export default function TemplateFilters({ filters, onChange, models = [], mobileOpen, onMobileClose }) {
+export default function TemplateFilters({
+  filters,
+  onChange,
+  models = [],
+  caseTypes = [],
+  mobileOpen,
+  onMobileClose,
+}) {
   const set = (k, v) => onChange({ ...filters, [k]: v });
 
   const content = (
@@ -79,7 +85,7 @@ export default function TemplateFilters({ filters, onChange, models = [], mobile
           allowAll
           allLabel="All types"
           placeholder="All types"
-          options={TEMPLATE_CASE_TYPES.map((c) => ({ value: c.slug, label: c.label }))}
+          options={caseTypes.map((c) => ({ value: c.slug, label: c.name }))}
         />
       </FilterGroup>
 

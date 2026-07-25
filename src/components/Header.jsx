@@ -320,7 +320,7 @@ export default function Header() {
             <span className="hidden sm:inline">Cart</span>
             {cartItems.length > 0 && (
               <span className="absolute -top-1 -right-1 sm:static sm:top-auto sm:right-auto bg-brand-gradient text-white text-[10px] sm:text-xs font-medium w-4 h-4 sm:w-5 sm:h-5 rounded-full flex items-center justify-center">
-                {cartItems.reduce((acc, item) => acc + item.quantity, 0)}
+                {cartItems.length}
               </span>
             )}
           </Link>
@@ -397,7 +397,7 @@ export default function Header() {
                     className="btn-secondary text-sm flex items-center justify-center gap-2 w-full mb-3"
                   >
                     <ShoppingBag className="w-4 h-4" />
-                    Cart ({cartItems.reduce((acc, item) => acc + item.quantity, 0)})
+                    Cart ({cartItems.length})
                   </Link>
                 </SheetClose>
 

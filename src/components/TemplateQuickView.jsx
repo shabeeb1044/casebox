@@ -4,13 +4,13 @@ import { resolveMediaUrl } from "../lib/api";
 import { formatPrice, caseTypeLabel, displayTemplateTitle } from "../constants/templateProducts";
 import { partitionTags } from "../constants/colorSwatch";
 import { ColorSwatchGroup } from "./ColorSwatch";
-import CasePreview from "./CasePreview";
 
 export default function TemplateQuickView({ item, onClose, onBuyNow, adminPreview = false }) {
   if (!item) return null;
 
   const price = item.effective_price ?? item.price;
   const { colors: colorTags } = partitionTags(item.tags);
+  const previewImage = resolveMediaUrl(item.thumbnail || item.images?.[0]);
 
   return (
     <div
@@ -22,12 +22,18 @@ export default function TemplateQuickView({ item, onClose, onBuyNow, adminPrevie
         className="glass rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto grid md:grid-cols-2 gap-6 p-6"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex justify-center items-center bg-zinc-900/30 rounded-xl p-6">
-          <CasePreview
-            imageUrl={resolveMediaUrl(item.thumbnail || item.images?.[0])}
-            model={item.phone_models?.[0] || ""}
-            productSlug={item.case_type}
-          />
+        <div className="relative min-h-[280px] md:min-h-[420px] rounded-xl overflow-hidden bg-zinc-900/50">
+          {previewImage ? (
+            <img
+              src={previewImage}
+              alt={displayTemplateTitle(item.title)}
+              className="absolute inset-0 w-full h-full object-cover"
+            />
+          ) : (
+            <div className="absolute inset-0 grid place-items-center text-sm text-white/40">
+              No image
+            </div>
+          )}
         </div>
         <div>
           <div className="flex justify-between items-start">

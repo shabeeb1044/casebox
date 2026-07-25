@@ -1,14 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight } from "lucide-react";
+import { Swiper, SwiperSlide } from "swiper/react";
+import { Pagination } from "swiper/modules";
+import "swiper/css";
+import "swiper/css/pagination";
 import { api } from "../lib/api";
 import { productGridClass } from "../constants/productGrid";
+import {
+  SHOWCASE_BREAKPOINTS,
+  SHOWCASE_COLUMNS,
+  SHOWCASE_MOBILE,
+  chunkProducts,
+} from "../constants/showcaseConfig";
 import { TEMPLATE_PRODUCT_TYPE_SECTIONS } from "../constants/templateProducts";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import TemplateProductCard from "./TemplateProductCard";
-
-const MIN_SLIDER_ITEMS = 8;
-const SECONDS_PER_ITEM = 14;
-const MIN_SLIDER_DURATION = 80;
 
 function uniqueTemplates(items) {
   const seen = new Set();
@@ -19,27 +26,48 @@ function uniqueTemplates(items) {
   });
 }
 
-function padSliderItems(items, minCount = MIN_SLIDER_ITEMS) {
-  if (!items.length) return [];
-  if (items.length >= minCount) return items;
-  const padded = [];
-  let i = 0;
-  while (padded.length < minCount) {
-    padded.push(items[i % items.length]);
-    i += 1;
+function useSliderLayout() {
+  const isTabletUp = useMediaQuery(`(min-width: ${SHOWCASE_BREAKPOINTS.tablet}px)`);
+  const isLaptopUp = useMediaQuery(`(min-width: ${SHOWCASE_BREAKPOINTS.laptop}px)`);
+  const isDesktopUp = useMediaQuery(`(min-width: ${SHOWCASE_BREAKPOINTS.desktop}px)`);
+
+  // Two rows on every breakpoint; desktop shows 5 across.
+  if (isDesktopUp) {
+    return { cols: SHOWCASE_COLUMNS.desktop, rows: 2 };
   }
-  return padded;
+  if (isLaptopUp) {
+    return { cols: SHOWCASE_COLUMNS.laptop, rows: 2 };
+  }
+  if (isTabletUp) {
+    return { cols: SHOWCASE_COLUMNS.tablet, rows: 2 };
+  }
+  // Mobile: two-row grid, two products per row
+  return { cols: SHOWCASE_MOBILE.narrow.cols, rows: 2 };
 }
 
-function SliderRow({ items, reverse = false }) {
+/**
+ * Manual paged slider — one grid “page” per swipe.
+ * Mobile: 2×2 · tablet: 3×2 · laptop: 4×2 · desktop: 5×2. No autoplay.
+ */
+function SliderRow({ items }) {
   const unique = useMemo(() => uniqueTemplates(items), [items]);
-  const padded = useMemo(() => padSliderItems(unique), [unique]);
-  const doubled = useMemo(() => [...padded, ...padded], [padded]);
-  const duration = Math.max(MIN_SLIDER_DURATION, padded.length * SECONDS_PER_ITEM) * (reverse ? 1.12 : 1);
+  const { cols, rows } = useSliderLayout();
+  const perSlide = cols * rows;
+  const slides = useMemo(
+    () => chunkProducts(unique, perSlide),
+    [unique, perSlide]
+  );
 
-  if (unique.length <= 3) {
+  if (!unique.length) return null;
+
+  if (unique.length <= perSlide) {
     return (
-      <div className={productGridClass(unique.length)}>
+      <div
+        className="grid gap-4"
+        style={{
+          gridTemplateColumns: `repeat(${Math.min(cols, unique.length)}, minmax(0, 1fr))`,
+        }}
+      >
         {unique.map((t) => (
           <TemplateProductCard key={t.id} item={t} />
         ))}
@@ -48,20 +76,33 @@ function SliderRow({ items, reverse = false }) {
   }
 
   return (
-    <div className="template-slider-mask overflow-hidden">
-      <div
-        className={`template-slider-row flex gap-4 w-max ${reverse ? "template-slider-reverse" : ""}`}
-        style={{ "--slider-duration": `${duration}s` }}
+    <div className="product-showcase-swiper-wrap" data-testid="product-type-slider">
+      <Swiper
+        modules={[Pagination]}
+        slidesPerView={1}
+        spaceBetween={16}
+        speed={450}
+        grabCursor
+        resistance
+        resistanceRatio={0.85}
+        pagination={{ clickable: true, dynamicBullets: slides.length > 5 }}
+        className="product-showcase-swiper"
       >
-        {doubled.map((t, i) => (
-          <div
-            key={`${t.id}-${i}`}
-            className="shrink-0 w-[calc(50%-0.5rem)] sm:w-[calc(33.333%-0.67rem)] max-w-[280px]"
-          >
-            <TemplateProductCard item={t} />
-          </div>
+        {slides.map((slideProducts, slideIndex) => (
+          <SwiperSlide key={slideIndex}>
+            <div
+              className="grid gap-4"
+              style={{
+                gridTemplateColumns: `repeat(${Math.min(cols, slideProducts.length)}, minmax(0, 1fr))`,
+              }}
+            >
+              {slideProducts.map((product) => (
+                <TemplateProductCard key={product.id} item={product} />
+              ))}
+            </div>
+          </SwiperSlide>
         ))}
-      </div>
+      </Swiper>
     </div>
   );
 }
@@ -128,9 +169,9 @@ export default function ProductTypeShowcase({
         {TEMPLATE_PRODUCT_TYPE_SECTIONS.map((section) => (
           <div key={section.slug} className="space-y-4">
             <div className="h-8 w-56 bg-white/5 rounded animate-pulse" />
-            <div className="flex gap-4 overflow-hidden">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
               {Array.from({ length: 4 }).map((_, i) => (
-                <div key={i} className="w-[220px] h-[320px] bg-white/5 rounded-2xl animate-pulse shrink-0" />
+                <div key={i} className="aspect-[5/4] bg-white/5 rounded-2xl animate-pulse" />
               ))}
             </div>
           </div>
@@ -152,7 +193,7 @@ export default function ProductTypeShowcase({
 
   return (
     <div className={`space-y-16 lg:space-y-20 ${className}`} data-testid={testId}>
-      {TEMPLATE_PRODUCT_TYPE_SECTIONS.map((section, index) => {
+      {TEMPLATE_PRODUCT_TYPE_SECTIONS.map((section) => {
         const items = sections[section.slug] || [];
         if (!items.length) return null;
 
@@ -175,7 +216,7 @@ export default function ProductTypeShowcase({
             </div>
 
             {layout === "slider" ? (
-              <SliderRow items={items} reverse={index % 2 === 1} />
+              <SliderRow items={items} />
             ) : (
               <div className={productGridClass(items.length)}>
                 {items.map((t) => (

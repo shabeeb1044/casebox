@@ -23,15 +23,18 @@ export default function Shop() {
     ...DEFAULT_FILTERS,
     collection: searchParams.get("collection") || "",
     product_type: searchParams.get("product_type") || "",
+    case_type: searchParams.get("case_type") || "",
     sort: searchParams.get("sort") || "newest",
   }));
   const [items, setItems] = useState([]);
+  const [otherItems, setOtherItems] = useState([]);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(null);
   const [models, setModels] = useState([]);
+  const [caseTypes, setCaseTypes] = useState([]);
   const [mobileFilters, setMobileFilters] = useState(false);
   const [quickView, setQuickView] = useState(null);
   const debounceRef = useRef(null);
@@ -39,16 +42,18 @@ export default function Shop() {
   useEffect(() => {
     const collection = searchParams.get("collection") || "";
     const product_type = searchParams.get("product_type") || "";
+    const case_type = searchParams.get("case_type") || "";
     setFilters((prev) => {
       const sort = searchParams.get("sort") || prev.sort || "newest";
       if (
         prev.collection === collection &&
         prev.product_type === product_type &&
+        prev.case_type === case_type &&
         prev.sort === sort
       ) {
         return prev;
       }
-      return { ...prev, collection, product_type, sort };
+      return { ...prev, collection, product_type, case_type, sort };
     });
   }, [searchParams]);
 
@@ -74,12 +79,24 @@ export default function Shop() {
     async (p) => {
       setLoading(true);
       setFetchError(null);
+      setOtherItems([]);
       try {
         const { data } = await api.get("/shop/templates", { params: buildParams(p) });
         setItems(data.items);
         setPage(data.page);
         setPages(data.pages);
         setTotal(data.total);
+
+        if (data.items.length === 0 && filters.case_type) {
+          try {
+            const fallback = await api.get("/shop/templates", {
+              params: { page: 1, limit: 12, sort: filters.sort },
+            });
+            setOtherItems(fallback.data.items);
+          } catch {
+            setOtherItems([]);
+          }
+        }
       } catch (err) {
         setItems([]);
         const detail = err?.response?.data?.detail;
@@ -90,7 +107,7 @@ export default function Shop() {
         setLoading(false);
       }
     },
-    [buildParams]
+    [buildParams, filters.case_type, filters.sort]
   );
 
   useEffect(() => {
@@ -109,6 +126,12 @@ export default function Shop() {
   };
 
   useEffect(() => {
+    api.get("/case-types")
+      .then((response) => setCaseTypes(response.data))
+      .catch(() => setCaseTypes([]));
+  }, []);
+
+  useEffect(() => {
     if (!filters.phone_brand) {
       setModels([]);
       return;
@@ -119,6 +142,10 @@ export default function Shop() {
       api.get("/models", { params: { brand_id: brand.id } }).then((r) => setModels(r.data));
     });
   }, [filters.phone_brand]);
+
+  const selectedCaseType = caseTypes.find((type) => type.slug === filters.case_type);
+  const selectedCaseTypeName = selectedCaseType?.name
+    || filters.case_type.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 
   const handleAddToCart = useCallback(
     async (template) => {
@@ -150,6 +177,7 @@ export default function Shop() {
           filters={filters}
           onChange={setFilters}
           models={models}
+          caseTypes={caseTypes}
           mobileOpen={mobileFilters}
           onMobileClose={() => setMobileFilters(false)}
         />
@@ -175,20 +203,58 @@ export default function Shop() {
               ))}
             </div>
           ) : items.length === 0 ? (
-            <div className="glass rounded-2xl p-12 text-center">
-              <p className="text-white/60">
-                {fetchError || "No templates match your filters."}
-              </p>
-              {!fetchError && (
-                <button
-                  type="button"
-                  onClick={() => setFilters({ ...DEFAULT_FILTERS })}
-                  className="btn-secondary mt-4 text-sm"
-                >
-                  Clear filters
-                </button>
+            <>
+              <div className="glass rounded-2xl p-12 text-center">
+                <h2 className="font-display text-2xl text-white">
+                  {fetchError
+                    ? "Products could not be loaded"
+                    : filters.case_type
+                      ? `No ${selectedCaseTypeName} products found`
+                      : "No products found"}
+                </h2>
+                <p className="text-white/60 mt-2">
+                  {fetchError || (
+                    filters.case_type
+                      ? "This category does not have any products yet."
+                      : "No templates match your filters."
+                  )}
+                </p>
+                {!fetchError && (
+                  <button
+                    type="button"
+                    onClick={() => setFilters({ ...DEFAULT_FILTERS })}
+                    className="btn-secondary mt-4 text-sm"
+                  >
+                    View all products
+                  </button>
+                )}
+              </div>
+
+              {!fetchError && filters.case_type && otherItems.length > 0 && (
+                <section className="mt-12" aria-labelledby="other-products-heading">
+                  <div className="mb-6">
+                    <div className="label-eyebrow">More to explore</div>
+                    <h2
+                      id="other-products-heading"
+                      className="font-display text-2xl text-white mt-2"
+                    >
+                      Other products you may like
+                    </h2>
+                  </div>
+                  <div className={productGridClass(otherItems.length)}>
+                    {otherItems.map((template) => (
+                      <TemplateProductCard
+                        key={template.id}
+                        template={template}
+                        onQuickView={setQuickView}
+                        onAddToCart={handleAddToCart}
+                        onBuyNow={handleBuyNow}
+                      />
+                    ))}
+                  </div>
+                </section>
               )}
-            </div>
+            </>
           ) : (
             <>
               <div className={productGridClass(items.length)}>

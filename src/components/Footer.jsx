@@ -72,7 +72,7 @@ export default function Footer() {
               <Link to="/terms">Terms &amp; Conditions</Link>
             </li>
             <li>
-              <Link to="/returns">Return &amp; Refund Policy</Link>
+              <Link to="/returns">Refund &amp; Replacement Policy</Link>
             </li>
             <li>
               <Link to="/shipping">Shipping Policy</Link>

@@ -10,7 +10,6 @@ import { getDraft, setDraft } from "../lib/draft";
 
 import { useAuth } from "../lib/auth";
 
-import { INDIAN_STATES } from "../constants/indianStates";
 import { SHIPPING_FEE } from "../constants/shipping";
 import { formatPrice } from "../constants/templateProducts";
 import { INDIAN_PHONE_LEN, PHONE_HINT, sanitizePhoneInput } from "../lib/phone";
@@ -22,8 +21,9 @@ import {
   validateRequired,
 } from "../lib/formValidation";
 import { fieldInputClass, FieldError } from "../components/FormField";
+import IndianAddressFields from "../components/IndianAddressFields";
 
-import { ArrowRight, MapPin, User, Phone, X } from "lucide-react";
+import { ArrowRight, User, Phone, X } from "lucide-react";
 
 
 
@@ -37,9 +37,10 @@ export default function Checkout() {
 
   const [form, setForm] = useState({
 
-    customer_name: "", phone: "", email: "", address: "",
-
-    state: "", pincode: "", notes: "",
+    customer_name: "", phone: "", email: "",
+    house_no_flat: "", building_name: "", street: "", landmark: "",
+    country: "", state: "", district: "", city_area: "", post_office: "",
+    pincode: "", notes: "",
 
   });
 
@@ -71,10 +72,15 @@ export default function Checkout() {
 
       email: user.email || prev.email,
 
-      address: user.address || prev.address,
-
+      house_no_flat: user.house_no_flat || user.address || prev.house_no_flat,
+      building_name: user.building_name || prev.building_name,
+      street: user.street || prev.street,
+      landmark: user.landmark || prev.landmark,
+      country: user.country || prev.country,
       state: user.state || prev.state,
-
+      district: user.district || prev.district,
+      city_area: user.city_area || prev.city_area,
+      post_office: user.post_office || prev.post_office,
       pincode: user.pincode || prev.pincode,
 
     }));
@@ -109,12 +115,14 @@ export default function Checkout() {
 
 
 
-  const set = (k, v) => {
-    setForm({ ...form, [k]: v });
-    if (fieldErrors[k]) {
+  const set = (keyOrPatch, value) => {
+    const patch = typeof keyOrPatch === "string" ? { [keyOrPatch]: value } : keyOrPatch;
+    setForm((prev) => ({ ...prev, ...patch }));
+    const changedKeys = Object.keys(patch);
+    if (changedKeys.some((key) => fieldErrors[key])) {
       setFieldErrors((prev) => {
         const next = { ...prev };
-        delete next[k];
+        changedKeys.forEach((key) => delete next[key]);
         return next;
       });
     }
@@ -133,10 +141,24 @@ export default function Checkout() {
     setApplyingPromo(true);
 
     try {
-      const { data } = await api.post("/promo-codes/validate", {
-        code,
-        product_id: isCart ? draft.items[0].product.id : draft.product.id,
-      });
+      const selection = isCart
+        ? {
+            items: draft.items.map((item) => ({
+              brand_id: item.brand.id,
+              model_id: item.model.id,
+              product_id: item.product.id,
+              template_product_id: item.template_product_id || null,
+              quantity: item.quantity || 1,
+            })),
+          }
+        : {
+            brand_id: draft.brand.id,
+            model_id: draft.model.id,
+            product_id: draft.product.id,
+            template_product_id: draft.template_product_id || null,
+            quantity: 1,
+          };
+      const { data } = await api.post("/promo-codes/validate", { code, ...selection });
 
       setPromo(data);
 
@@ -171,7 +193,7 @@ export default function Checkout() {
 
 
   const isCart = draft.source === "cart" && draft.items && draft.items.length > 0;
-  
+
   const unitPrice = isCart
     ? draft.items.reduce((acc, i) => acc + (i.product.price * i.quantity), 0)
     : (draft.template_product?.effective_price ??
@@ -189,8 +211,13 @@ export default function Checkout() {
     const errors = collectErrors({
       customer_name: validateRequired(form.customer_name, "Full name"),
       phone: validatePhone(form.phone),
-      address: validateRequired(form.address, "Delivery address"),
+      house_no_flat: validateRequired(form.house_no_flat, "House no. / Flat"),
+      street: validateRequired(form.street, "Street / Road"),
+      country: validateRequired(form.country, "Country"),
       state: validateRequired(form.state, "State"),
+      district: validateRequired(form.district, "District"),
+      city_area: validateRequired(form.city_area, "City / Area"),
+      post_office: validateRequired(form.post_office, "Post office"),
       pincode: validatePincode(form.pincode),
     });
     setFieldErrors(errors);
@@ -206,8 +233,15 @@ export default function Checkout() {
         customer_name: form.customer_name,
         phone: form.phone,
         email: form.email || user?.email || null,
-        address: form.address,
+        house_no_flat: form.house_no_flat,
+        building_name: form.building_name || null,
+        street: form.street,
+        landmark: form.landmark || null,
+        country: form.country,
         state: form.state,
+        district: form.district,
+        city_area: form.city_area,
+        post_office: form.post_office,
         pincode: form.pincode,
         notes: form.notes || null,
       };
@@ -216,8 +250,8 @@ export default function Checkout() {
         // Multi-item order:
         // We'll pass the first item's details for backwards compatibility
         // And pass the full items array for the new backend implementation
-        const firstItem = draft.items[0]; 
-        
+        const firstItem = draft.items[0];
+
         Object.assign(payload, {
           brand_id: firstItem.brand.id,
           brand_name: firstItem.brand.name,
@@ -230,7 +264,7 @@ export default function Checkout() {
           design_transform: firstItem.design_transform || null,
           template_id: firstItem.template_id || null,
           template_product_id: firstItem.template_product_id || null,
-          
+
           items: draft.items.map(i => ({
             template_product_id: i.template_product_id || null,
             brand_id: i.brand.id,
@@ -310,41 +344,12 @@ export default function Checkout() {
 
           </div>
 
-          <Field icon={MapPin} label="Delivery address" testid="checkout-address"
-
-            value={form.address} onChange={(v) => set("address", v)} textarea error={fieldErrors.address} />
-
-          <div className="grid sm:grid-cols-2 gap-5">
-
-            <div>
-
-              <label className="label-eyebrow block mb-2">State</label>
-
-              <select
-
-                data-testid="checkout-state"
-
-                value={form.state} onChange={(e) => set("state", e.target.value)}
-
-                className={fieldInputClass(fieldErrors.state)}
-
-              >
-
-                <option value="">Select state</option>
-
-                {INDIAN_STATES.map((s) => <option key={s} value={s}>{s}</option>)}
-
-              </select>
-
-              <FieldError error={fieldErrors.state} />
-
-            </div>
-
-            <Field label="Pincode" testid="checkout-pincode"
-
-              value={form.pincode} onChange={(v) => set("pincode", v.replace(/\D/g, "").slice(0, 6))} error={fieldErrors.pincode} />
-
-          </div>
+          <IndianAddressFields
+            prefix="checkout"
+            value={form}
+            onChange={set}
+            errors={fieldErrors}
+          />
 
           <Field label="Order notes (optional)" testid="checkout-notes"
 
@@ -496,8 +501,6 @@ export default function Checkout() {
 
 }
 
-
-
 function PhoneField({ icon: Icon, label, value, onChange, testid, error }) {
 
   return (
@@ -591,17 +594,10 @@ function Field({ icon: Icon, label, value, onChange, type = "text", textarea, te
 
 
 function Row({ label, value, bold, accent }) {
-
   return (
-
     <div className={`flex justify-between ${bold ? "font-medium text-white" : accent ? "text-emerald-400" : "text-white/60"}`}>
-
       <span>{label}</span><span>{value}</span>
-
     </div>
-
   );
-
 }
-
 
