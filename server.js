@@ -11,8 +11,21 @@ const jwt = require("jsonwebtoken");
 const multer = require("multer");
 const helmet = require("helmet");
 const { MongoClient } = require("mongodb");
-const { parseMaskZonesInput, enrichTemplate, normalizeMaskZones } = require("./lib/cameraZone");
+const {
+  parseExclusionZonesInput,
+  parsePrintAreaInput,
+  enrichTemplate,
+  normalizeExclusionZones,
+} = require("./lib/cameraZone");
 const { compositePrintFile } = require("./lib/printComposite");
+const {
+  productIsAllowedForBrand,
+} = require("./lib/catalogCompatibility");
+const {
+  normalizeModelCaseTypes,
+  modelCaseTypeIsEnabled,
+  withModelPrice,
+} = require("./lib/modelCaseTypes");
 const {
   MAX_IMAGES: GALLERY_MAX_IMAGES,
   MAX_UPLOAD_BYTES: GALLERY_MAX_UPLOAD_BYTES,
@@ -76,6 +89,10 @@ const {
   recordRegisterAttempt,
 } = require("./lib/security");
 const { SHIPPING_FEE } = require("./lib/shipping");
+const {
+  normalizeOrderAddress,
+  fetchIndiaPostPincode,
+} = require("./lib/indianAddress");
 
 const ROOT_DIR = __dirname;
 const UPLOAD_DIR = path.join(ROOT_DIR, "uploads");
@@ -236,6 +253,78 @@ async function validatePromoCode(code, subtotal) {
   return { promo, discount_amount, final_amount };
 }
 
+async function resolveCatalogLine(line) {
+  const brandId = String(line?.brand_id || "").trim();
+  const modelId = String(line?.model_id || "").trim();
+  const productId = String(line?.product_id || "").trim();
+  const [brand, model, product, relation] = await Promise.all([
+    db.collection("brands").findOne({ id: brandId }),
+    db.collection("models").findOne({ id: modelId, brand_id: brandId }),
+    db.collection("products").findOne({ id: productId }),
+    db.collection("phone_model_case_types").findOne({
+      phone_model_id: modelId,
+      case_type_id: productId,
+    }),
+  ]);
+  if (!brand) {
+    const err = new Error("Brand not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!model) {
+    const err = new Error("Model does not belong to this brand");
+    err.status = 400;
+    throw err;
+  }
+  if (!product) {
+    const err = new Error("Case type not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!modelCaseTypeIsEnabled(relation, product)) {
+    const err = new Error(`${product.name} is not enabled for ${model.name}`);
+    err.status = 400;
+    throw err;
+  }
+
+  let templateProduct = null;
+  let price = Number(relation.price);
+  if (line.template_product_id) {
+    templateProduct = await db.collection("template_products").findOne(
+      publishedShopClause({ id: line.template_product_id })
+    );
+    if (!templateProduct) {
+      const err = new Error("Template product not found or unavailable");
+      err.status = 404;
+      throw err;
+    }
+    if (templateProduct.stock <= 0) {
+      const err = new Error("This template is out of stock");
+      err.status = 400;
+      throw err;
+    }
+    price = effectivePrice(templateProduct);
+  }
+
+  return { brand, model, product, relation, templateProduct, price };
+}
+
+async function priceOrderLines(lines) {
+  const priced = [];
+  for (const line of lines) {
+    const resolved = await resolveCatalogLine(line);
+    const quantity = Math.max(1, Math.min(99, parseInt(line.quantity, 10) || 1));
+    priced.push({ ...line, ...resolved, quantity });
+  }
+  return {
+    lines: priced,
+    subtotal: roundMoney(priced.reduce(
+      (sum, line) => sum + (line.price * line.quantity),
+      0
+    )),
+  };
+}
+
 function parseOptionalIso(value) {
   if (value == null || value === "" || value === "null") return null;
   const d = new Date(value);
@@ -328,7 +417,16 @@ function toPublicUser(user) {
     role: user.role,
     phone: user.phone || null,
     address: user.address || null,
+    formatted_address: user.formatted_address || user.address || null,
+    house_no_flat: user.house_no_flat || null,
+    building_name: user.building_name || null,
+    street: user.street || null,
+    landmark: user.landmark || null,
+    country: user.country || null,
     state: user.state || null,
+    district: user.district || null,
+    city_area: user.city_area || null,
+    post_office: user.post_office || null,
     pincode: user.pincode || null,
   };
 }
@@ -337,9 +435,22 @@ async function saveUserShipping(userId, fields) {
   const update = {};
   if (fields.name != null && String(fields.name).trim()) update.name = String(fields.name).trim();
   if (fields.phone != null) update.phone = String(fields.phone).trim();
-  if (fields.address != null) update.address = String(fields.address).trim();
-  if (fields.state != null) update.state = String(fields.state).trim();
-  if (fields.pincode != null) update.pincode = String(fields.pincode).trim();
+  for (const key of [
+    "address",
+    "formatted_address",
+    "house_no_flat",
+    "building_name",
+    "street",
+    "landmark",
+    "country",
+    "state",
+    "district",
+    "city_area",
+    "post_office",
+    "pincode",
+  ]) {
+    if (fields[key] != null) update[key] = String(fields[key]).trim();
+  }
   if (!Object.keys(update).length) return;
   update.updated_at = nowIso();
   await db.collection("users").updateOne({ id: userId }, { $set: update });
@@ -758,25 +869,118 @@ api.patch("/profile", getCurrentUser, async (req, res) => {
   const name = req.body?.name != null ? clampString(req.body.name, 100) : undefined;
   const phoneRaw = req.body?.phone != null ? req.body.phone : undefined;
   const phone = phoneRaw != null ? validateIndianPhone(phoneRaw) : undefined;
-  const address = req.body?.address != null ? clampString(req.body.address, 500) : undefined;
-  const state = req.body?.state != null ? clampString(req.body.state, 80) : undefined;
-  const pincode = req.body?.pincode != null ? clampString(req.body.pincode, 10) : undefined;
   if (name !== undefined && !name) {
     return res.status(400).json({ detail: "Name cannot be empty" });
   }
   if (phoneRaw != null && !phone) {
     return res.status(400).json({ detail: "Phone must be a 10-digit mobile number" });
   }
-  if (pincode && !/^\d{6}$/.test(pincode)) {
-    return res.status(400).json({ detail: "Pincode must be 6 digits" });
+
+  const addressKeys = [
+    "address", "house_no_flat", "building_name", "street", "landmark", "country",
+    "state", "district", "city_area", "post_office", "pincode",
+  ];
+  let shipping = {};
+  if (addressKeys.some((key) => req.body?.[key] != null)) {
+    const normalized = normalizeOrderAddress({ ...req.user, ...req.body });
+    if (normalized.error) {
+      return res.status(400).json({ detail: normalized.error });
+    }
+    shipping = normalized.address;
   }
-  await saveUserShipping(req.user.id, { name, phone, address, state, pincode });
+  await saveUserShipping(req.user.id, { name, phone, ...shipping });
   const updated = await db.collection("users").findOne({ id: req.user.id });
   res.json(toPublicUser(updated));
 });
 
 api.post("/auth/logout", (req, res) => {
   res.clearCookie("access_token", { path: "/" });
+  res.json({ ok: true });
+});
+
+api.get("/postal/pincode/:pincode", getCurrentUser, async (req, res) => {
+  const pincode = String(req.params.pincode || "");
+  if (!/^\d{6}$/.test(pincode)) {
+    return res.status(400).json({ detail: "Pincode must be 6 digits" });
+  }
+  try {
+    res.json(await fetchIndiaPostPincode(pincode));
+  } catch (error) {
+    if (error.code === "PINCODE_NOT_FOUND") {
+      return res.status(404).json({ detail: error.message });
+    }
+    if (error.code === "UPSTREAM_TIMEOUT") {
+      return res.status(504).json({ detail: "PIN code lookup timed out. Please try again." });
+    }
+    console.error("India Post pincode lookup failed:", error.message);
+    return res.status(502).json({
+      detail: "PIN code lookup is temporarily unavailable. Please try again.",
+    });
+  }
+});
+
+// --- Case Types / Categories ---
+api.get("/case-types", async (req, res) => {
+  const items = await db.collection("case_types").find({}, { projection: { _id: 0 } }).sort({ order: 1, name: 1 }).toArray();
+  res.json(items.map((item) => withRelativeMedia(item, ["image"])));
+});
+
+api.post("/admin/case-types", getCurrentAdmin, optionalCatalogUpload("categories"), async (req, res) => {
+  const name = String(req.body?.name || "").trim();
+  if (!name) return res.status(400).json({ detail: "Name is required" });
+
+  const slug = req.body?.slug
+    ? String(req.body.slug).trim()
+    : name.toLowerCase().replace(/\s+/g, "-");
+
+  const item = {
+    id: crypto.randomUUID(),
+    name,
+    slug,
+    link: String(req.body?.link || `/shop?case_type=${slug}`).trim(),
+    image: req.file ? `/api/uploads/categories/${req.file.filename}` : null,
+    order: parseInt(req.body?.order) || 0,
+    created_at: new Date().toISOString()
+  };
+  await db.collection("case_types").insertOne(item);
+  res.status(201).json(withRelativeMedia(item, ["image"]));
+});
+
+api.patch("/admin/case-types/:id", getCurrentAdmin, optionalCatalogUpload("categories"), async (req, res) => {
+  const existing = await db.collection("case_types").findOne({ id: req.params.id });
+  if (!existing) return res.status(404).json({ detail: "Not found" });
+
+  const update = { updated_at: new Date().toISOString() };
+  if (req.body.name !== undefined) update.name = String(req.body.name).trim();
+  if (req.body.slug !== undefined) update.slug = String(req.body.slug).trim();
+  if (req.body.link !== undefined) update.link = String(req.body.link).trim();
+  if (req.body.order !== undefined) update.order = parseInt(req.body.order) || 0;
+  if (req.file) {
+    update.image = `/api/uploads/categories/${req.file.filename}`;
+    if (existing.image) {
+      try {
+        fs.unlinkSync(path.join(UPLOAD_DIR, existing.image.replace("/api/uploads/", "")));
+      } catch (e) {
+        // ignore
+      }
+    }
+  }
+
+  await db.collection("case_types").updateOne({ id: req.params.id }, { $set: update });
+  const saved = await db.collection("case_types").findOne({ id: req.params.id }, { projection: { _id: 0 } });
+  res.json(withRelativeMedia(saved, ["image"]));
+});
+
+api.delete("/admin/case-types/:id", getCurrentAdmin, async (req, res) => {
+  const item = await db.collection("case_types").findOne({ id: req.params.id });
+  if (item && item.image) {
+    try {
+      fs.unlinkSync(path.join(UPLOAD_DIR, item.image.replace("/api/uploads/", "")));
+    } catch (e) {
+      // ignore
+    }
+  }
+  await db.collection("case_types").deleteOne({ id: req.params.id });
   res.json({ ok: true });
 });
 
@@ -837,12 +1041,57 @@ api.delete("/brands/:brand_id", getCurrentAdmin, async (req, res) => {
   if (brand) deleteCatalogImageFile(brand.logo_url, "brands");
   const models = await db.collection("models").find({ brand_id: req.params.brand_id }).toArray();
   for (const m of models) deleteCatalogImageFile(m.image_url, "models");
+  await db.collection("phone_model_case_types").deleteMany({
+    phone_model_id: { $in: models.map((model) => model.id) },
+  });
   await db.collection("brands").deleteOne({ id: req.params.brand_id });
   await db.collection("models").deleteMany({ brand_id: req.params.brand_id });
   res.json({ ok: true });
 });
 
 // --- Models ---
+async function parseModelCaseTypes(value) {
+  const normalized = normalizeModelCaseTypes(value);
+  if (normalized.error || normalized.value === undefined) return normalized;
+  const ids = normalized.value.map((entry) => entry.case_type_id);
+  const count = await db.collection("products").countDocuments({ id: { $in: ids } });
+  if (count !== ids.length) {
+    return { error: "One or more selected case types do not exist" };
+  }
+  return normalized;
+}
+
+async function replaceModelCaseTypes(modelId, entries) {
+  const collection = db.collection("phone_model_case_types");
+  const selectedIds = entries.map((entry) => entry.case_type_id);
+  const timestamp = nowIso();
+
+  for (const entry of entries) {
+    await collection.updateOne(
+      { phone_model_id: modelId, case_type_id: entry.case_type_id },
+      {
+        $set: {
+          price: entry.price,
+          status: entry.status,
+          updated_at: timestamp,
+        },
+        $setOnInsert: {
+          id: crypto.randomUUID(),
+          phone_model_id: modelId,
+          case_type_id: entry.case_type_id,
+          created_at: timestamp,
+        },
+      },
+      { upsert: true }
+    );
+  }
+
+  await collection.deleteMany({
+    phone_model_id: modelId,
+    ...(selectedIds.length ? { case_type_id: { $nin: selectedIds } } : {}),
+  });
+}
+
 api.get("/models", async (req, res) => {
   const q = req.query.brand_id ? { brand_id: req.query.brand_id } : {};
   const items = await db.collection("models").find(q, { projection: { _id: 0 } }).sort({ name: 1 }).limit(500).toArray();
@@ -854,6 +1103,10 @@ api.post("/models", getCurrentAdmin, optionalCatalogUpload("models"), async (req
   const name = String(req.body?.name || "").trim();
   if (!brand_id) return res.status(400).json({ detail: "brand_id is required" });
   if (!name) return res.status(400).json({ detail: "Model name is required" });
+  const brand = await db.collection("brands").findOne({ id: brand_id });
+  if (!brand) return res.status(404).json({ detail: "Brand not found" });
+  const caseTypes = await parseModelCaseTypes(req.body?.case_types);
+  if (caseTypes.error) return res.status(400).json({ detail: caseTypes.error });
   const item = {
     id: crypto.randomUUID(),
     brand_id,
@@ -864,12 +1117,17 @@ api.post("/models", getCurrentAdmin, optionalCatalogUpload("models"), async (req
     created_at: nowIso(),
   };
   await db.collection("models").insertOne(item);
+  if (caseTypes.value !== undefined) {
+    await replaceModelCaseTypes(item.id, caseTypes.value);
+  }
   res.json(item);
 });
 
 api.patch("/models/:model_id", getCurrentAdmin, optionalCatalogUpload("models"), async (req, res) => {
   const existing = await db.collection("models").findOne({ id: req.params.model_id });
   if (!existing) return res.status(404).json({ detail: "Model not found" });
+  const caseTypes = await parseModelCaseTypes(req.body?.case_types);
+  if (caseTypes.error) return res.status(400).json({ detail: caseTypes.error });
 
   const update = {};
   if (req.body?.name != null) {
@@ -882,11 +1140,16 @@ api.patch("/models/:model_id", getCurrentAdmin, optionalCatalogUpload("models"),
     update.image_url = publicUrl(`uploads/models/${req.file.filename}`);
   }
 
-  if (Object.keys(update).length === 0) {
+  if (Object.keys(update).length === 0 && caseTypes.value === undefined) {
     return res.status(400).json({ detail: "No fields to update" });
   }
 
-  await db.collection("models").updateOne({ id: req.params.model_id }, { $set: update });
+  if (Object.keys(update).length > 0) {
+    await db.collection("models").updateOne({ id: req.params.model_id }, { $set: update });
+  }
+  if (caseTypes.value !== undefined) {
+    await replaceModelCaseTypes(req.params.model_id, caseTypes.value);
+  }
   const saved = await db.collection("models").findOne(
     { id: req.params.model_id },
     { projection: { _id: 0 } }
@@ -897,31 +1160,72 @@ api.patch("/models/:model_id", getCurrentAdmin, optionalCatalogUpload("models"),
 api.delete("/models/:model_id", getCurrentAdmin, async (req, res) => {
   const model = await db.collection("models").findOne({ id: req.params.model_id });
   if (model) deleteCatalogImageFile(model.image_url, "models");
+  await db.collection("phone_model_case_types").deleteMany({ phone_model_id: req.params.model_id });
   await db.collection("models").deleteOne({ id: req.params.model_id });
   res.json({ ok: true });
 });
 
+api.get("/admin/models/:model_id/case-types", getCurrentAdmin, async (req, res) => {
+  const model = await db.collection("models").findOne({ id: req.params.model_id });
+  if (!model) return res.status(404).json({ detail: "Model not found" });
+  const items = await db.collection("phone_model_case_types")
+    .find({ phone_model_id: model.id }, { projection: { _id: 0 } })
+    .sort({ created_at: 1 })
+    .toArray();
+  res.json(items);
+});
+
 // --- Products ---
 api.get("/products", async (req, res) => {
-  const items = await db.collection("products").find({}, { projection: { _id: 0 } }).sort({ price: 1 }).limit(100).toArray();
+  const modelId = String(req.query.model_id || "").trim();
+  if (!modelId) {
+    return res.status(400).json({ detail: "model_id is required" });
+  }
+  const model = await db.collection("models").findOne({ id: modelId });
+  if (!model) return res.status(404).json({ detail: "Model not found" });
+  if (req.query.brand_id && model.brand_id !== String(req.query.brand_id)) {
+    return res.status(400).json({ detail: "Model does not belong to this brand" });
+  }
+  const relations = await db.collection("phone_model_case_types")
+    .find({ phone_model_id: modelId, status: { $ne: false } }, { projection: { _id: 0 } })
+    .toArray();
+  const relationByProduct = new Map(relations.map((entry) => [entry.case_type_id, entry]));
+  const items = await db.collection("products")
+    .find({
+      id: { $in: relations.map((entry) => entry.case_type_id) },
+      is_active: { $ne: false },
+    }, { projection: { _id: 0 } })
+    .limit(100)
+    .toArray();
+  const configured = items
+    .map((item) => withModelPrice(item, relationByProduct.get(item.id)))
+    .sort((a, b) => a.price - b.price);
+  res.json(configured.map((item) => withRelativeMedia(item, ["image_url"])));
+});
+
+api.get("/admin/products", getCurrentAdmin, async (req, res) => {
+  const items = await db.collection("products")
+    .find({}, { projection: { _id: 0 } })
+    .sort({ name: 1 })
+    .limit(100)
+    .toArray();
   res.json(items.map((item) => withRelativeMedia(item, ["image_url"])));
 });
 
 api.post("/products", getCurrentAdmin, optionalCatalogUpload("products"), async (req, res) => {
   const name = String(req.body?.name || "").trim();
   if (!name) return res.status(400).json({ detail: "Case type name is required" });
-  const price = parseFloat(req.body?.price);
-  if (req.body?.price == null || Number.isNaN(price) || price < 0) {
-    return res.status(400).json({ detail: "Enter a valid price" });
-  }
   const description = String(req.body?.description || "").trim();
   const slug = name.toLowerCase().replace(/\s+/g, "-");
+  const is_active = req.body?.is_active == null
+    ? true
+    : String(req.body.is_active).toLowerCase() === "true";
   const item = {
     id: crypto.randomUUID(),
     name,
     slug,
-    price,
     description,
+    is_active,
     image_url: req.file
       ? publicUrl(`uploads/products/${req.file.filename}`)
       : (req.body?.image_url ?? null),
@@ -942,15 +1246,11 @@ api.patch("/products/:product_id", getCurrentAdmin, optionalCatalogUpload("produ
     update.name = name;
     update.slug = name.toLowerCase().replace(/\s+/g, "-");
   }
-  if (req.body?.price != null) {
-    const price = parseFloat(req.body.price);
-    if (Number.isNaN(price) || price < 0) {
-      return res.status(400).json({ detail: "Enter a valid price" });
-    }
-    update.price = price;
-  }
   if (req.body?.description != null) {
     update.description = String(req.body.description).trim();
+  }
+  if (req.body?.is_active != null) {
+    update.is_active = String(req.body.is_active).toLowerCase() === "true";
   }
   if (req.file) {
     deleteCatalogImageFile(existing.image_url, "products");
@@ -973,6 +1273,7 @@ api.delete("/products/:product_id", getCurrentAdmin, async (req, res) => {
   const product = await db.collection("products").findOne({ id: req.params.product_id });
   if (product) deleteCatalogImageFile(product.image_url, "products");
   await db.collection("products").deleteOne({ id: req.params.product_id });
+  await db.collection("phone_model_case_types").deleteMany({ case_type_id: req.params.product_id });
   res.json({ ok: true });
 });
 
@@ -1055,14 +1356,32 @@ api.post("/admin/templates", getCurrentAdmin, handleTemplateUpload, async (req, 
   if (!model_id || !brand_id || !case_type_slug) {
     return res.status(400).json({ detail: "model_id, brand_id, and case_type_slug required" });
   }
+  const [brand, model, product] = await Promise.all([
+    db.collection("brands").findOne({ id: brand_id }),
+    db.collection("models").findOne({ id: model_id, brand_id }),
+    db.collection("products").findOne({ slug: case_type_slug }),
+  ]);
+  if (!brand) return res.status(404).json({ detail: "Brand not found" });
+  if (!model) return res.status(400).json({ detail: "Model does not belong to this brand" });
+  const relation = product && await db.collection("phone_model_case_types").findOne({
+    phone_model_id: model_id,
+    case_type_id: product.id,
+  });
+  if (!modelCaseTypeIsEnabled(relation, product)) {
+    return res.status(400).json({ detail: "This case type is not enabled for the selected model" });
+  }
   const dims = parseCanvasDims(req.body);
   if (dims.error) return res.status(400).json({ detail: dims.error });
-  const zoneResult = parseMaskZonesInput(req.body);
+  const printAreaResult = parsePrintAreaInput(req.body, dims.canvas_width, dims.canvas_height);
+  if (printAreaResult.error) return res.status(400).json({ detail: printAreaResult.error });
+  const zoneResult = parseExclusionZonesInput(req.body);
   if (zoneResult.error) return res.status(400).json({ detail: zoneResult.error });
 
   const existing = await db.collection("templates").findOne({ model_id, case_type_slug });
   const ts = nowIso();
   const zoneFields = {
+    print_area: printAreaResult.print_area,
+    exclusion_zones: zoneResult.zones,
     mask_zones: zoneResult.zones,
     camera_zone: zoneResult.zones[0] || null,
   };
@@ -1120,6 +1439,20 @@ api.post("/admin/templates/:template_id/clone", getCurrentAdmin, async (req, res
   if (!target_model_id || !target_brand_id) {
     return res.status(400).json({ detail: "target_model_id and target_brand_id required" });
   }
+  const [targetBrand, targetModel, product] = await Promise.all([
+    db.collection("brands").findOne({ id: target_brand_id }),
+    db.collection("models").findOne({ id: target_model_id, brand_id: target_brand_id }),
+    db.collection("products").findOne({ slug: source.case_type_slug }),
+  ]);
+  if (!targetBrand) return res.status(404).json({ detail: "Target brand not found" });
+  if (!targetModel) return res.status(400).json({ detail: "Target model does not belong to this brand" });
+  const targetRelation = product && await db.collection("phone_model_case_types").findOne({
+    phone_model_id: target_model_id,
+    case_type_id: product.id,
+  });
+  if (!modelCaseTypeIsEnabled(targetRelation, product)) {
+    return res.status(400).json({ detail: "This case type is not enabled for the target model" });
+  }
   const srcFile = path.join(ROOT_DIR, source.file_path);
   if (!fs.existsSync(srcFile)) {
     return res.status(400).json({ detail: "Source template file missing" });
@@ -1136,8 +1469,10 @@ api.post("/admin/templates/:template_id/clone", getCurrentAdmin, async (req, res
     file_path: `uploads/templates/${newFilename}`,
     canvas_width: source.canvas_width,
     canvas_height: source.canvas_height,
-    camera_zone: source.camera_zone || (source.mask_zones && source.mask_zones[0]) || null,
-    mask_zones: source.mask_zones || normalizeMaskZones(source),
+    print_area: source.print_area || null,
+    exclusion_zones: source.exclusion_zones || normalizeExclusionZones(source),
+    camera_zone: source.camera_zone || (source.exclusion_zones && source.exclusion_zones[0]) || null,
+    mask_zones: source.mask_zones || source.exclusion_zones || normalizeExclusionZones(source),
     version: 1,
     archived_paths: [],
     enabled: true,
@@ -1224,20 +1559,24 @@ api.patch("/admin/contact-messages/:id", getCurrentAdmin, async (req, res) => {
 
 // --- Promo codes ---
 api.post("/promo-codes/validate", async (req, res) => {
-  const { code, product_id } = req.body || {};
-  if (!code || !product_id) {
-    return res.status(400).json({ detail: "code and product_id required" });
+  const { code } = req.body || {};
+  const lines = Array.isArray(req.body?.items) && req.body.items.length
+    ? req.body.items
+    : [req.body];
+  if (!code || !lines[0]?.brand_id || !lines[0]?.model_id || !lines[0]?.product_id) {
+    return res.status(400).json({
+      detail: "code and a valid brand, model, and case type selection are required",
+    });
   }
-  const product = await db.collection("products").findOne({ id: product_id });
-  if (!product) return res.status(404).json({ detail: "Product not found" });
 
   try {
-    const { promo, discount_amount, final_amount } = await validatePromoCode(code, product.price);
+    const { subtotal } = await priceOrderLines(lines);
+    const { promo, discount_amount, final_amount } = await validatePromoCode(code, subtotal);
     res.json({
       valid: true,
       code: promo.code,
       discount_percent: promo.discount_percent,
-      subtotal: product.price,
+      subtotal,
       discount_amount,
       final_amount,
     });
@@ -1437,11 +1776,17 @@ api.delete("/admin/popup-offers/:id", getCurrentAdmin, async (req, res) => {
 // --- Template Products (marketplace pre-designed cases) ---
 // Public routes use /shop/templates to avoid conflicting with mockup /templates overlay API.
 
-api.get("/shop/templates/meta", (_req, res) => {
+api.get("/shop/templates/meta", async (_req, res) => {
+  const caseTypeDocs = await db.collection("case_types")
+    .find({}, { projection: { _id: 0, slug: 1, name: 1 } })
+    .sort({ order: 1, name: 1 })
+    .toArray();
   res.json({
     categories: CATEGORIES,
     collections: COLLECTIONS,
-    case_types: CASE_TYPES,
+    case_types: caseTypeDocs.length
+      ? caseTypeDocs.map((c) => ({ slug: c.slug, label: c.name }))
+      : CASE_TYPES.map((slug) => ({ slug, label: slug })),
     phone_brands: PHONE_BRANDS,
     product_types: PRODUCT_TYPES,
   });
@@ -1544,7 +1889,9 @@ api.get("/admin/template-products", getCurrentAdmin, async (req, res) => {
 });
 
 api.post("/admin/template-products", getCurrentAdmin, handleTemplateProductUpload, async (req, res) => {
-  const parsed = parseFormFields(req.body || {});
+  const caseTypeDocs = await db.collection("case_types").find({}, { projection: { slug: 1 } }).toArray();
+  const allowedCaseTypes = caseTypeDocs.map((c) => String(c.slug || "").toLowerCase()).filter(Boolean);
+  const parsed = parseFormFields(req.body || {}, { allowedCaseTypes });
   if (parsed.error) return res.status(400).json({ detail: parsed.error });
 
   const uploaded = collectUploadedTemplateImages(req);
@@ -1575,7 +1922,14 @@ api.put("/admin/template-products/:id", getCurrentAdmin, optionalTemplateProduct
     return res.status(400).json({ detail: "Restore the product from trash before editing" });
   }
 
-  const parsed = parseFormFields(req.body || {});
+  const caseTypeDocs = await db.collection("case_types").find({}, { projection: { slug: 1 } }).toArray();
+  const allowedCaseTypes = [
+    ...new Set([
+      ...caseTypeDocs.map((c) => String(c.slug || "").toLowerCase()).filter(Boolean),
+      String(existing.case_type || "").toLowerCase(),
+    ].filter(Boolean)),
+  ];
+  const parsed = parseFormFields(req.body || {}, { allowedCaseTypes });
   if (parsed.error) return res.status(400).json({ detail: parsed.error });
 
   const slug = await ensureUniqueTemplateSlug(
@@ -1899,6 +2253,7 @@ api.post("/orders", orderRateLimiter, getCurrentUser, async (req, res) => {
       template_product_id: item.template_product_id || null,
       template_id: item.template_id || null,
       design_transform: item.design_transform || null,
+      case_color: item.case_color || null,
     }));
   }
 
@@ -1925,14 +2280,46 @@ api.post("/orders", orderRateLimiter, getCurrentUser, async (req, res) => {
     }
   }
 
-  const product = await db.collection("products").findOne({ id: body.product_id });
-  if (!product) return res.status(404).json({ detail: "Product not found" });
-
   const isMultiItem = orderItems.length > 0;
-  
-  const subtotal = isMultiItem
-    ? orderItems.reduce((acc, item) => acc + (item.price * item.quantity), 0)
-    : (templateProduct ? effectivePrice(templateProduct) : Number(product.price));
+  let pricedOrder;
+  try {
+    pricedOrder = await priceOrderLines(
+      isMultiItem ? orderItems : [{ ...body, quantity: 1 }]
+    );
+  } catch (err) {
+    return res.status(err.status || 400).json({ detail: err.message });
+  }
+
+  if (isMultiItem) {
+    orderItems = pricedOrder.lines.map((line) => ({
+      brand_id: line.brand.id,
+      brand_name: line.brand.name,
+      model_id: line.model.id,
+      model_name: line.model.name,
+      product_id: line.product.id,
+      product_name: line.product.name,
+      design_url: line.design_url,
+      preview_url: line.preview_url,
+      quantity: line.quantity,
+      price: line.price,
+      template_product_id: line.template_product_id || null,
+      template_id: line.template_id || null,
+      design_transform: line.design_transform || null,
+      case_color: line.case_color || null,
+    }));
+  } else {
+    const line = pricedOrder.lines[0];
+    templateProduct = line.templateProduct;
+    body.brand_name = line.brand.name;
+    body.model_name = line.model.name;
+    body.product_name = line.product.name;
+    body.price = line.price;
+    if (body.case_color == null && line.case_color != null) {
+      body.case_color = line.case_color;
+    }
+  }
+
+  const subtotal = pricedOrder.subtotal;
     
   let amount = subtotal;
   let promoFields = {
@@ -1963,17 +2350,16 @@ api.post("/orders", orderRateLimiter, getCurrentUser, async (req, res) => {
   delete body.items; // Don't save it directly at root level
   const phone = validateIndianPhone(body.phone);
   body.email = validateEmail(body.email) || req.user.email;
-  body.address = clampString(body.address, 500);
-  body.state = clampString(body.state, 80);
-  body.pincode = clampString(body.pincode, 10);
   body.notes = body.notes ? clampString(body.notes, 500) : null;
 
-  if (!body.customer_name || !phone || !body.address || !body.state || !body.pincode) {
+  if (!body.customer_name || !phone) {
     return res.status(400).json({ detail: "Complete all required shipping fields" });
   }
-  if (!/^\d{6}$/.test(body.pincode)) {
-    return res.status(400).json({ detail: "Pincode must be 6 digits" });
+  const normalizedAddress = normalizeOrderAddress(body);
+  if (normalizedAddress.error) {
+    return res.status(400).json({ detail: normalizedAddress.error });
   }
+  Object.assign(body, normalizedAddress.address);
   body.phone = phone;
 
   const order = {
@@ -2018,8 +2404,8 @@ api.post("/orders", orderRateLimiter, getCurrentUser, async (req, res) => {
               uploadDir: UPLOAD_DIR,
               designUrl: item.design_url,
               template: enrichTemplate(template),
-              transform: item.design_transform,
-              outPath: printPath,
+              designTransform: item.design_transform,
+              outputPath: printPath,
             });
             const print_url = `/uploads/prints/${printName}`;
             
@@ -2075,9 +2461,7 @@ api.post("/orders", orderRateLimiter, getCurrentUser, async (req, res) => {
   await saveUserShipping(req.user.id, {
     name: body.customer_name,
     phone: body.phone,
-    address: body.address,
-    state: body.state,
-    pincode: body.pincode,
+    ...normalizedAddress.address,
   });
 
   if (order.promo_id) {
@@ -2499,6 +2883,12 @@ async function seed() {
   await db.collection("users").createIndex("email", { unique: true });
   await db.collection("brands").createIndex("id", { unique: true });
   await db.collection("models").createIndex("id", { unique: true });
+  await db.collection("products").createIndex("id", { unique: true });
+  await db.collection("phone_model_case_types").createIndex("id", { unique: true });
+  await db.collection("phone_model_case_types").createIndex(
+    { phone_model_id: 1, case_type_id: 1 },
+    { unique: true }
+  );
   await db.collection("orders").createIndex("order_id", { unique: true });
   await db.collection("orders").createIndex("user_id");
   await db.collection("templates").createIndex("id", { unique: true });
@@ -2566,11 +2956,48 @@ async function seed() {
       await db.collection("products").insertOne({
         id: crypto.randomUUID(),
         ...p,
+        is_active: true,
         image_url: null,
         created_at: nowIso(),
       });
     }
     console.log("Seeded default products");
+  }
+
+  const legacyProducts = await db.collection("products")
+    .find({ price: { $type: "number" } })
+    .toArray();
+  if (legacyProducts.length > 0) {
+    const [brands, models] = await Promise.all([
+      db.collection("brands").find({}).toArray(),
+      db.collection("models").find({}).toArray(),
+    ]);
+    const brandById = new Map(brands.map((brand) => [brand.id, brand]));
+    const timestamp = nowIso();
+    for (const model of models) {
+      const brand = brandById.get(model.brand_id);
+      for (const product of legacyProducts) {
+        if (!productIsAllowedForBrand(brand, product)) continue;
+        await db.collection("phone_model_case_types").updateOne(
+          { phone_model_id: model.id, case_type_id: product.id },
+          {
+            $setOnInsert: {
+              id: crypto.randomUUID(),
+              phone_model_id: model.id,
+              case_type_id: product.id,
+              price: Number(product.price),
+              status: true,
+              created_at: timestamp,
+              updated_at: timestamp,
+            },
+          },
+          { upsert: true }
+        );
+      }
+    }
+    await db.collection("products").updateMany({}, { $unset: { price: "" } });
+    await db.collection("brands").updateMany({}, { $unset: { allowed_product_ids: "" } });
+    console.log("Migrated global case type prices to phone model pricing");
   }
 
   if (!(await db.collection("settings").findOne({ id: "main" }))) {
